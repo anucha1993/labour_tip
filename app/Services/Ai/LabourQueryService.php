@@ -269,16 +269,57 @@ class LabourQueryService
         ];
     }
 
-    public function listCompanies(?string $keyword): array
-    {
-        $rows = DB::table('company')
-            ->leftJoin('labour', 'labour.company_id', '=', 'company.company_id')
-            ->when($keyword, fn ($q) => $q->where('company.company_name', 'LIKE', '%' . $keyword . '%'))
-            ->groupBy('company.company_id', 'company.company_name', 'company.company_contact_sale', 'company.company_status')
-            ->select('company.company_id', 'company.company_name', 'company.company_contact_sale', 'company.company_status', DB::raw('COUNT(labour.labour_id) as labours'))
-            ->orderBy('company.company_name')->limit(50)->get();
+    public const MAX_COMPANY_ROWS = 500;
 
-        return ['count' => $rows->count(), 'companies' => $rows->all()];
+    /**
+     * Companies with head-counts. Returns the real total so the model never mistakes a page for the whole list;
+     * $limit up to MAX_COMPANY_ROWS, $offset for the next page.
+     */
+    public function listCompanies(?string $keyword, int $limit = 50, int $offset = 0): array
+    {
+        $limit = max(1, min($limit, self::MAX_COMPANY_ROWS));
+        $offset = max(0, $offset);
+        $total = (int) $this->companyQuery($keyword)->count();
+        $rows = $this->companyQuery($keyword, true)
+            ->orderBy('company.company_name')->offset($offset)->limit($limit)->get()
+            ->map(fn ($r) => [
+                'company_id' => (int) $r->company_id,
+                'company_name' => $r->company_name,
+                'company_contact_sale' => $r->company_contact_sale,
+                'company_status' => $r->company_status,
+                'labours' => (int) $r->labours,
+                'working' => (int) $r->working,
+            ])->all();
+        $shown = count($rows);
+
+        return [
+            'total' => $total,
+            'shown' => $shown,
+            'offset' => $offset,
+            'has_more' => $offset + $shown < $total,
+            'note' => $offset + $shown < $total
+                ? 'แสดง ' . ($offset + 1) . '-' . ($offset + $shown) . ' จากทั้งหมด ' . $total . ' บริษัท (ขอหน้าถัดไปด้วย offset=' . ($offset + $shown) . ' หรือ limit สูงสุด ' . self::MAX_COMPANY_ROWS . ' หรือใช้ create_company_report เพื่อออก Excel ทั้งหมด)'
+                : 'ครบทั้งหมด ' . $total . ' บริษัท',
+            'companies' => $rows,
+        ];
+    }
+
+    /** Every company (optionally filtered by name) with contact details and head-counts, for the Excel export. */
+    public function exportCompanies(?string $keyword): Collection
+    {
+        return $this->companyQuery($keyword, true)->orderBy('company.company_name')->get();
+    }
+
+    private function companyQuery(?string $keyword, bool $withCounts = false)
+    {
+        $q = DB::table('company')->when($keyword, fn ($q) => $q->where('company.company_name', 'LIKE', '%' . $keyword . '%'));
+        if (! $withCounts) {
+            return $q;
+        }
+        $counts = DB::table('labour')->selectRaw("company_id, COUNT(*) AS labours, SUM(labour_status_job = 'job') AS working, SUM(labour_status_job = 'resign') AS resigned, SUM(labour_status_job = 'escape') AS n_escape")->groupBy('company_id');
+
+        return $q->leftJoinSub($counts, 'lc', 'lc.company_id', '=', 'company.company_id')
+            ->select('company.*', DB::raw('COALESCE(lc.labours, 0) AS labours'), DB::raw('COALESCE(lc.working, 0) AS working'), DB::raw('COALESCE(lc.resigned, 0) AS resigned'), DB::raw('COALESCE(lc.n_escape, 0) AS n_escape'));
     }
 
     public function listAgencies(): array

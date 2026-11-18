@@ -508,6 +508,29 @@ class AiChatTest extends TestCase
         $this->assertSame(4, $svc->count(['date_field' => 'labour_id) OR 1=1 --', 'date_from' => '2000-01-01', 'order_by' => 'DROP TABLE'])['total']);
     }
 
+    public function test_company_list_reports_the_real_total_and_companies_export_to_their_own_excel()
+    {
+        $svc = app(LabourQueryService::class);
+        $list = $svc->listCompanies(null, 1);
+        $this->assertSame([2, 1, true], [$list['total'], $list['shown'], $list['has_more']]);
+        $this->assertStringContainsString('จากทั้งหมด 2 บริษัท', $list['note']);
+        $this->assertSame('ครบทั้งหมด 2 บริษัท', $svc->listCompanies(null, 500)['note']);
+        $this->assertSame(1, $svc->listCompanies(null, 1, 1)['shown']);
+        $this->assertSame(0, $svc->listCompanies('ไม่มีบริษัทนี้')['total']);
+
+        Http::fake(['api.openai.com/*' => Http::sequence()
+            ->push($this->openAiReply(['role' => 'assistant', 'content' => null, 'tool_calls' => [
+                ['id' => 'c1', 'type' => 'function', 'function' => ['name' => 'list_companies', 'arguments' => json_encode(['limit' => 500])]],
+                ['id' => 'c2', 'type' => 'function', 'function' => ['name' => 'create_company_report', 'arguments' => json_encode(['title' => 'รายชื่อบริษัททั้งหมด'])]]]]))
+            ->push($this->openAiReply(['role' => 'assistant', 'content' => 'มีทั้งหมด **2 บริษัท** [ดาวน์โหลด Excel](URL)'])),
+        ]);
+        $res = $this->actingAs($this->user())->postJson(route('ai.message'), ['message' => 'ขอรายชื่อบริษัททั้งหมดเป็น Excel']);
+        $res->assertOk()->assertJsonPath('tools_used', ['list_companies', 'create_company_report'])->assertJsonPath('reports.0.rows', 2);
+        Storage::disk('local')->assertExists('ai-reports/' . $res->json('reports.0.file'));
+        // the model was told the real total, not the page size
+        Http::assertSent(fn ($r) => ($t = collect($r->data()['messages'] ?? [])->firstWhere('role', 'tool')) && str_contains($t['content'], '"total":2'));
+    }
+
     public function test_chat_round_trip_with_tool_calls_and_excel_report()
     {
         Http::fake([
