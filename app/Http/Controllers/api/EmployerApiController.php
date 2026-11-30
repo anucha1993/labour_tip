@@ -190,25 +190,66 @@ class EmployerApiController extends Controller
         return response()->json(['ok' => true, 'user' => $user->fresh()->toPortal()]);
     }
 
-    /** GET /api/portal/employer/reports — catalogue */
-    public function reportCatalog()
+    /** GET /api/portal/employer/reports — report builder catalogue (presets, filter options, columns) */
+    public function reportCatalog(Request $request)
     {
-        return response()->json(['ok' => true] + $this->reports->catalog());
+        return response()->json(['ok' => true] + $this->reports->catalog($this->scoped($request)));
     }
 
-    /** POST /api/portal/employer/reports {type, format, status?, doc?, within?} */
+    /** POST /api/portal/employer/reports/count — rows the spec would produce */
+    public function reportCount(Request $request)
+    {
+        $user = $this->scoped($request);
+        $spec = $this->reportSpec($request);
+
+        return response()->json(['ok' => true, 'rows' => $this->reports->count($user, $spec), 'max_rows' => EmployerReports::MAX_ROWS]);
+    }
+
+    /** POST /api/portal/employer/reports — build the file from a spec (see EmployerReports) */
     public function report(Request $request)
     {
         $user = $this->scoped($request);
-        $in = $request->validate([
-            'type' => ['required', 'string', \Illuminate\Validation\Rule::in(array_keys(EmployerReports::TYPES))],
-            'format' => ['required', 'string', \Illuminate\Validation\Rule::in(array_keys(EmployerReports::FORMATS))],
-            'status' => ['nullable', 'string'], 'doc' => ['nullable', 'string'], 'within' => ['nullable', 'integer', 'min:1', 'max:365'],
-        ]);
-        $out = $this->reports->make($user, $in['type'], $in['format'], $in);
-        EmployerAccessLog::record($user, 'report', null, $out['title'] . ' (' . strtoupper($in['format']) . ', ' . $out['rows'] . ' แถว)', $this->ip($request));
+        $spec = $this->reportSpec($request);
+        try {
+            $out = $this->reports->make($user, $spec);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+        EmployerAccessLog::record($user, 'report', null, $out['title'] . ' (' . strtoupper($out['format']) . ', ' . $out['rows'] . ' แถว)', $this->ip($request));
 
         return response()->json(['ok' => true] + $out);
+    }
+
+    /** Validate the builder spec: type/preset/title/format, filters, columns, sort. Unknown values are dropped, not refused. */
+    private function reportSpec(Request $request): array
+    {
+        $in = $request->validate([
+            'type' => ['nullable', 'string', 'max:20'],
+            'preset' => ['nullable', 'string', 'max:20'],
+            'title' => ['nullable', 'string', 'max:80'],
+            'format' => ['nullable', 'string', \Illuminate\Validation\Rule::in(array_keys(EmployerReports::FORMATS))],
+            'filters' => ['nullable', 'array'],
+            'filters.status' => ['nullable', 'array'],
+            'filters.status.*' => ['string'],
+            'filters.nationality' => ['nullable', 'array'],
+            'filters.nationality.*' => ['string', 'max:50'],
+            'filters.sex' => ['nullable', 'string'],
+            'filters.keyword' => ['nullable', 'string', 'max:100'],
+            'filters.date_field' => ['nullable', 'string'],
+            'filters.date_from' => ['nullable', 'date'],
+            'filters.date_to' => ['nullable', 'date'],
+            'filters.expiring' => ['nullable', 'array'],
+            'filters.expiring.doc' => ['nullable', 'string'],
+            'filters.expiring.within' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'filters.expired' => ['nullable', 'array'],
+            'filters.expired.doc' => ['nullable', 'string'],
+            'columns' => ['nullable', 'array', 'max:40'],
+            'columns.*' => ['string', 'max:30'],
+            'sort' => ['nullable', 'string'],
+            'dir' => ['nullable', 'in:asc,desc'],
+        ]);
+
+        return $in;
     }
 
     /** PATCH /api/portal/employer/me/password {current_password, password} */

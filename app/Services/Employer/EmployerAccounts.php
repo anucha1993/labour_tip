@@ -39,7 +39,7 @@ class EmployerAccounts
     /** Base URL of the employer portal, used in e-mails. */
     public static function portalUrl(string $path = ''): string
     {
-        return rtrim((string) config('services.employer.url', 'https://employer.importer168.com'), '/') . ($path !== '' ? '/' . ltrim($path, '/') : '');
+        return rtrim((string) config('services.employer.url', 'https://customer.importer168.com'), '/') . ($path !== '' ? '/' . ltrim($path, '/') : '');
     }
 
     public static function mailReady(): bool

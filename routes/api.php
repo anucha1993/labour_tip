@@ -35,6 +35,7 @@ Route::prefix('portal')->middleware('portal.key')->group(function () {
             Route::patch('/me/two-factor', [EmployerApiController::class, 'twoFactor'])->name('api.employer.twoFactor');
             Route::patch('/me/password', [EmployerApiController::class, 'changePassword'])->name('api.employer.changePassword');
             Route::get('/reports', [EmployerApiController::class, 'reportCatalog'])->name('api.employer.reports');
+            Route::post('/reports/count', [EmployerApiController::class, 'reportCount'])->middleware('throttle:60,1')->name('api.employer.reportCount');
             Route::post('/reports', [EmployerApiController::class, 'report'])->middleware('throttle:20,1')->name('api.employer.report');
             Route::get('/dashboard', [EmployerApiController::class, 'dashboard'])->name('api.employer.dashboard');
             Route::get('/workers', [EmployerApiController::class, 'workers'])->name('api.employer.workers');

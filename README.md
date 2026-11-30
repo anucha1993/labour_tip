@@ -34,7 +34,7 @@ Laravel 8 · PHP 8.x · MySQL · Bootstrap 5.3 (local copy in `public/vendor/boo
 
 `app/Support/Permissions.php` (รายการสิทธิ์ + ค่าเริ่มต้น + อ่านตาราง), `app/Providers/AuthServiceProvider.php` (Gate), `app/Http/Middleware/CheckPermission.php` (alias `perm`), `app/Http/Controllers/member/RoleController.php` + `resources/views/roles/index.blade.php` (หน้า UI), helper `user_can()` ใน `app/Support/helpers.php`, migration `2026_11_06_000001_create_roles_tables.php`, เทสต์ `tests/Feature/RolePermissionTest.php`
 
-## ระบบนายจ้าง (employer portal, โปรเจคแยก `labour_employer` → employer.importer168.com)
+## ระบบนายจ้าง (employer portal, โปรเจคแยก `labour_employer` → customer.importer168.com)
 
 นายจ้างเข้าดูข้อมูลแรงงานของบริษัทตัวเองบนเดสก์ท็อป ระบบนี้ (Admin) เป็นเจ้าของบัญชีและข้อมูลทั้งหมด portal เป็นแค่หน้าจอ
 
@@ -44,7 +44,7 @@ Laravel 8 · PHP 8.x · MySQL · Bootstrap 5.3 (local copy in `public/vendor/boo
 - ไม่ส่งให้นายจ้าง: `labour_note`, ข้อมูลเอเจนซี่, ประวัติการแก้ไขภายใน ทุกการดู/ดาวน์โหลดถูกบันทึก (`EmployerAccessLog::record`)
 - **มุมมองเจ้าหน้าที่** (migration `2026_11_30_000002`): ผู้ใช้ระบบนี้ที่เป็น MasterAdmin (หรือโปรไฟล์ที่ได้สิทธิ์ `company.portal_view` "มุมมองนายจ้าง") เข้า portal นายจ้างได้ที่ `/staff/login` ด้วยอีเมล+รหัสผ่านของบัญชี Admin ตัวเอง แล้วเลือกบริษัทใดก็ได้ (`POST /api/portal/employer/staff-login`, `GET companies?q=`, `POST company {company_id}`) token ของเจ้าหน้าที่เก็บ `users.id` + บริษัทที่กำลังดูใน `employer_tokens.user_id/company_id` (`company_user_id` เป็น null) ทุกการดูบันทึกใน `employer_access_logs.user_id` และแสดงในหน้าบัญชีนายจ้างพร้อมป้าย "เจ้าหน้าที่" ปิดบัญชี Admin = token หลุดทันที
 - **ยืนยันตัวตน 2 ขั้น (OTP อีเมล)** (migration `2026_11_30_000003`): นายจ้างเปิดเองในหน้าบัญชี (`PATCH me/two-factor` ต้องใส่รหัสผ่าน) หรือ Admin บังคับในหน้าบัญชีนายจ้าง (`two_factor_required`) เมื่อเปิด `login` คืน `{two_factor: true, challenge}` และส่งรหัส 6 หลัก (`App\Mail\EmployerOtp`, 10 นาที, ผิดได้ 5 ครั้ง, ขอใหม่ได้ทุก 45 วิ) → `POST login/verify {challenge, code}` คืน token; challenge เก็บใน `company_user_links` purpose `otp` (code hash + attempts) ถ้า MAIL_* ไม่ตั้ง รหัสถูกเขียนลง log แทน
-- **รายงานของนายจ้าง** `app/Services/Employer/EmployerReports.php`: `GET reports` (แคตตาล็อก) / `POST reports {type, format, status|doc|within}` ประเภท workers, expiring, expired, ninety, monthly ออก Excel (`EmployerReportExport`) หรือ PDF (mPDF ฟอนต์ garuda, view `reports/employer-pdf`) ไฟล์อยู่ `storage/app/employer-reports` (ลบอัตโนมัติหลัง 1 วัน) ส่งผ่านลิงก์ signed 15 นาที route `portal.report` ล็อกบริษัทเสมอ สูงสุด 5,000 แถว
+- **รายงานของนายจ้าง (report builder)** `app/Services/Employer/EmployerReports.php`: `GET reports` คืนแคตตาล็อก (presets 6 แบบ, ตัวเลือกกรอง: สถานะ/เพศ/สัญชาติของบริษัท/ฟิลด์วันที่ 9 ฟิลด์/เอกสารใกล้หมด+ภายใน/หมดแล้ว/คำค้น, คอลัมน์ที่เลือกได้ 32 คอลัมน์รวม `tenure` อายุงาน และ `docs_due` เอกสารที่ต้องจัดการ, การเรียง) · `POST reports/count {filters}` นับแถวสด · `POST reports {spec}` (type/preset/title/format/filters/columns/sort/dir) ออก Excel (`EmployerReportExport`) หรือ PDF (mPDF garuda, A4 แนวนอนเมื่อคอลัมน์เกิน 8, view `reports/employer-pdf`) `type=monthly` คือตารางสรุป 12 เดือน ไฟล์อยู่ `storage/app/employer-reports` (ลบหลัง 1 วัน) ส่งผ่านลิงก์ signed 15 นาที route `portal.report` ล็อกบริษัทเสมอ สูงสุด 5,000 แถว
 - โปรไฟล์: `PATCH me {name}` (อีเมลเปลี่ยนไม่ได้) `WorkerProfile` ส่ง `employer.contact_sale` เพิ่มให้นายจ้างเห็นผู้ประสานงาน
 - เทสต์ `tests/Feature/EmployerApiTest.php`; ฝั่ง portal ดู README ของโปรเจค `labour_employer`
 

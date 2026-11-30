@@ -37,7 +37,7 @@ return [
 
     // Employer portal (employer.importer168.com): where invite / reset links point, session token life.
     'employer' => [
-        'url' => env('EMPLOYER_PORTAL_URL', 'https://employer.importer168.com'),
+        'url' => env('EMPLOYER_PORTAL_URL', 'https://customer.importer168.com'),
         'token_hours' => (int) env('EMPLOYER_TOKEN_HOURS', 12),
     ],
 
