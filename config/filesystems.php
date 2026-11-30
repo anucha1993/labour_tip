@@ -79,6 +79,10 @@ return [
     */
     'labour_documents_disk' => env('LABOUR_DOCS_DISK', 'public'),
 
+    // Attachments of employer-portal tickets: Cloudflare R2 by default (never the web host). Falls back to
+    // the local disk only when R2 is not configured at all.
+    'ticket_files_disk' => env('TICKET_FILES_DISK', 'r2'),
+
     /*
     |--------------------------------------------------------------------------
     | Symbolic Links

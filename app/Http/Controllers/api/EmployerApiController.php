@@ -423,6 +423,15 @@ class EmployerApiController extends Controller
         return response()->json(['ok' => true] + $this->tickets->listFor($user, $request->query()));
     }
 
+    /** GET /api/portal/employer/tickets/unread — tickets with a staff reply the employer has not opened (sidebar badge) */
+    public function ticketsUnread(Request $request)
+    {
+        $user = $this->scoped($request);
+        $n = EmployerTicket::tableReady() ? EmployerTicket::where('company_id', $user->company_id)->where('employer_unread', true)->count() : 0;
+
+        return response()->json(['ok' => true, 'count' => $n]);
+    }
+
     /** GET /api/portal/employer/tickets/meta — categories, priorities, workers for the new-ticket form */
     public function ticketMeta(Request $request)
     {

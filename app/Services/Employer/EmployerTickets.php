@@ -26,7 +26,6 @@ class EmployerTickets
 {
     public const LINK_MINUTES = 15;
 
-    public const DISK = 'local';
 
     public const PER_PAGE = 20;
 
@@ -269,7 +268,7 @@ class EmployerTickets
     {
         foreach ($ticket->files as $f) {
             try {
-                Storage::disk($f->disk ?: self::DISK)->delete($f->path);
+                Storage::disk($f->disk ?: 'local')->delete($f->path);
             } catch (\Throwable $e) {
             }
         }
@@ -290,6 +289,19 @@ class EmployerTickets
     }
 
     // ------------------------------------------------------------------ internals
+
+    /** Disk for attachments: filesystems.ticket_files_disk (R2), local only when R2 has no bucket configured. */
+    public static function disk(): string
+    {
+        $disk = (string) config('filesystems.ticket_files_disk', 'r2');
+        if (config("filesystems.disks.{$disk}.driver") === 's3' && ! config("filesystems.disks.{$disk}.bucket")) {
+            logger()->warning('Ticket attachments: disk "' . $disk . '" has no bucket configured, storing locally instead');
+
+            return 'local';
+        }
+
+        return $disk;
+    }
 
     private function statusAttrs(string $status): array
     {
@@ -317,9 +329,10 @@ class EmployerTickets
             }
             $ext = strtolower($file->getClientOriginalExtension() ?: $file->extension() ?: 'bin');
             $path = 'employer-tickets/' . $ticket->id . '/' . Str::uuid() . '.' . $ext;
-            Storage::disk(self::DISK)->put($path, file_get_contents($file->getRealPath()));
+            $disk = self::disk();
+            Storage::disk($disk)->put($path, file_get_contents($file->getRealPath()));
             EmployerTicketFile::create([
-                'ticket_id' => $ticket->id, 'message_id' => $msg->id, 'disk' => self::DISK, 'path' => $path,
+                'ticket_id' => $ticket->id, 'message_id' => $msg->id, 'disk' => $disk, 'path' => $path,
                 'original_name' => mb_substr($file->getClientOriginalName() ?: ('file.' . $ext), 0, 190),
                 'size' => (int) $file->getSize(), 'mime' => $file->getMimeType(), 'created_at' => now(),
             ]);

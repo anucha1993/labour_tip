@@ -47,6 +47,7 @@ Route::prefix('portal')->middleware('portal.key')->group(function () {
             Route::post('/workers/{id}/zip', [EmployerApiController::class, 'zipLink'])->whereNumber('id')->middleware('throttle:30,1')->name('api.employer.zipLink');
             Route::get('/tickets', [EmployerApiController::class, 'tickets'])->name('api.employer.tickets');
             Route::get('/tickets/meta', [EmployerApiController::class, 'ticketMeta'])->name('api.employer.tickets.meta');
+            Route::get('/tickets/unread', [EmployerApiController::class, 'ticketsUnread'])->name('api.employer.tickets.unread');
             Route::post('/tickets', [EmployerApiController::class, 'createTicket'])->middleware('throttle:20,1')->name('api.employer.tickets.create');
             Route::get('/tickets/{id}', [EmployerApiController::class, 'ticket'])->whereNumber('id')->name('api.employer.tickets.show');
             Route::post('/tickets/{id}/reply', [EmployerApiController::class, 'replyTicket'])->whereNumber('id')->middleware('throttle:30,1')->name('api.employer.tickets.reply');

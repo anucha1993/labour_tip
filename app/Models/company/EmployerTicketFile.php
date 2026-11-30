@@ -56,11 +56,23 @@ class EmployerTicketFile extends Model
         return number_format(max(1, $b / 1024)) . ' KB';
     }
 
+    /** Streams a local file; for R2 / S3 redirects to a presigned URL (15 min) so the host never serves the bytes. */
     public function response()
     {
         $safe = preg_replace('/[\\/:*?"<>|]+/u', '-', $this->original_name) ?: 'file';
+        $disposition = $this->isImage() || $this->mime === 'application/pdf' ? 'inline' : 'attachment';
+        $diskName = $this->disk ?: 'local';
+        if (config("filesystems.disks.{$diskName}.driver") === 's3') {
+            try {
+                return redirect()->away(Storage::disk($diskName)->temporaryUrl($this->path, now()->addMinutes(15), [
+                    'ResponseContentDisposition' => $disposition . '; filename="' . $safe . '"',
+                ]));
+            } catch (\RuntimeException $e) {
+                // adapter without presigned URLs (e.g. a faked disk in tests): stream through instead
+            }
+        }
 
-        return Storage::disk($this->disk ?: 'local')->response($this->path, $safe, [], $this->isImage() || $this->mime === 'application/pdf' ? 'inline' : 'attachment');
+        return Storage::disk($diskName)->response($this->path, $safe, [], $disposition);
     }
 
     public function toPortal(?string $url = null): array

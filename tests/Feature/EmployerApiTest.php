@@ -84,6 +84,8 @@ class EmployerApiTest extends TestCase
         EmployerTicket::forgetTableReady();
         Storage::fake('local');
         Storage::fake('public');
+        Storage::fake('r2');
+        config(['filesystems.ticket_files_disk' => 'r2', 'filesystems.disks.r2.bucket' => 'test-bucket']);
         config(['filesystems.labour_documents_disk' => 'public']);
 
         DB::table('nationality')->insert([['code' => 'myanmar', 'name_th' => 'พม่า'], ['code' => 'lao', 'name_th' => 'ลาว']]);
@@ -512,7 +514,9 @@ class EmployerApiTest extends TestCase
         $this->assertSame(['open', 'high', 1, (int) $myo->labour_id, true, false], [$ticket->status, $ticket->priority, (int) $ticket->company_user_id, (int) $ticket->labour_id, $ticket->staff_unread, $ticket->employer_unread]);
         $this->assertSame(1, $ticket->files()->count());
         $this->assertSame(['MYO MIN AUNG', 'ZIN MAR'], array_column($ticket->labourList(), 'full_name'));
-        Storage::disk('local')->assertExists($ticket->files()->first()->path);
+        Storage::disk('r2')->assertExists($ticket->files()->first()->path); // attachments go to R2, never the host
+        $this->assertSame('r2', $ticket->files()->first()->disk);
+        Storage::disk('local')->assertMissing($ticket->files()->first()->path);
         Mail::assertSent(EmployerTicketMail::class, fn (EmployerTicketMail $m) => $m->hasTo('ops@importer.test') && $m->hasTo('boss@importer.test') && ! $m->toEmployer && str_contains($m->url, '/tickets/' . $ticket->id));
         $this->assertSame('ticket', EmployerAccessLog::latest('id')->first()->action);
 
@@ -549,6 +553,9 @@ class EmployerApiTest extends TestCase
         $this->assertStringNotContainsString('โน้ต', json_encode($detail, JSON_UNESCAPED_UNICODE));
         $this->assertSame('กำลังดำเนินการ', $detail['status_label']);
         $this->assertFalse($ticket->fresh()->employer_unread); // reading marks it read
+        $this->assertSame(0, $this->api($h)->getJson('/api/portal/employer/tickets/unread')->assertOk()->json('count'));
+        $this->actingAs($staff)->post('/tickets/' . $ticket->id . '/reply', ['body' => 'แก้ไขให้แล้วครับ'])->assertRedirect();
+        $this->assertSame(1, $this->api($h)->getJson('/api/portal/employer/tickets/unread')->json('count'));
 
         // employer replies -> staff unread; staff resolve; employer reply reopens; employer closes; closed = no more replies
         $this->api($h)->post('/api/portal/employer/tickets/' . $ticket->id . '/reply', ['body' => 'แนบสำเนาเพิ่มครับ', 'files' => [UploadedFile::fake()->image('id.jpg')]])->assertOk();
@@ -566,7 +573,7 @@ class EmployerApiTest extends TestCase
         $this->actingAs($staff)->delete('/tickets/' . $ticket->id)->assertStatus(403);
         $this->actingAs($this->admin())->delete('/tickets/' . $ticket->id)->assertRedirect('/tickets');
         $this->assertSame(0, EmployerTicket::count());
-        Storage::disk('local')->assertMissing($path);
+        Storage::disk('r2')->assertMissing($path);
     }
 
     public function test_without_mail_the_admin_gets_the_link_to_pass_on()
