@@ -4,7 +4,9 @@ namespace App\Services\Employer;
 
 use App\Models\company\CompanyModel;
 use App\Models\company\CompanyUser;
+use App\Models\labour\LabourDocument;
 use App\Models\labour\LabourModel;
+use App\Services\DocumentZipService;
 use App\Services\AnalyticsService;
 use App\Services\ExpiryService;
 use App\Services\Portal\WorkerProfile;
@@ -270,6 +272,139 @@ class EmployerData
             'url' => URL::temporarySignedRoute('portal.zip', $expires, ['labourModel' => $labour->labour_id, 'keys' => implode(',', $valid)]),
             'files' => count($valid),
             'file_name' => $name,
+            'expires_at' => $expires->toIso8601String(),
+        ];
+    }
+
+    /**
+     * Document explorer root: one folder per worker (file count + size), paginated, with company totals.
+     * q matches the worker's name / passport. Legacy files (labour_file_*) count as files but have no size.
+     */
+    public function folders(CompanyUser $user, array $f): array
+    {
+        $company = (int) $user->company_id;
+        $ready = LabourDocument::tableReady();
+        $q = LabourModel::query()->where('company_id', $company);
+        if (($kw = trim((string) ($f['q'] ?? ''))) !== '') {
+            $like = '%' . $kw . '%';
+            $q->where(fn (Builder $w) => $w->where('labour_fullname', 'LIKE', $like)->orWhere('labour_passport_number', 'LIKE', $like));
+        }
+        $status = $f['status'] ?? 'all';
+        if (in_array($status, ['job', 'resign', 'escape'], true)) {
+            $q->where('labour_status_job', $status);
+        }
+        if ($ready) {
+            $q->withCount('documents')->withSum('documents', 'size');
+        }
+        $legacy = "(labour_file_passport IS NOT NULL AND labour_file_passport <> '') + (labour_file_visa IS NOT NULL AND labour_file_visa <> '') + (labour_file_work IS NOT NULL AND labour_file_work <> '')";
+        $q->selectRaw('labour.*, (' . $legacy . ') AS legacy_files');
+        if (! empty($f['only_files'])) {
+            $q->where(function (Builder $w) use ($ready, $legacy) {
+                $w->whereRaw('(' . $legacy . ') > 0');
+                if ($ready) {
+                    $w->orWhereExists(fn ($s) => $s->selectRaw('1')->from('labour_documents')->whereColumn('labour_documents.labour_id', 'labour.labour_id'));
+                }
+            });
+        }
+        $sort = ($f['sort'] ?? 'name') === 'files' ? 'files' : 'name';
+        if ($sort === 'files' && $ready) {
+            $q->orderByDesc('documents_count');
+        }
+        $q->orderBy('labour_fullname');
+
+        $perPage = max(1, min(200, (int) ($f['per_page'] ?? 60)));
+        $page = max(1, (int) ($f['page'] ?? 1));
+        $total = (clone $q)->count();
+        $rows = $q->offset(($page - 1) * $perPage)->limit($perPage)->get();
+
+        $stats = $ready
+            ? DB::table('labour_documents')->join('labour', 'labour.labour_id', '=', 'labour_documents.labour_id')->where('labour.company_id', $company)->selectRaw('COUNT(*) AS files, COALESCE(SUM(labour_documents.size), 0) AS bytes')->first()
+            : (object) ['files' => 0, 'bytes' => 0];
+        $legacyTotal = (int) DB::table('labour')->where('company_id', $company)->selectRaw('COALESCE(SUM(' . $legacy . '), 0) AS n')->value('n');
+        $types = $ready
+            ? DB::table('labour_documents')->join('labour', 'labour.labour_id', '=', 'labour_documents.labour_id')->where('labour.company_id', $company)->selectRaw('labour_documents.name AS name, COUNT(*) AS n')->groupBy('labour_documents.name')->orderByDesc('n')->limit(20)->get()->map(fn ($r) => ['name' => $r->name, 'count' => (int) $r->n])->all()
+            : [];
+
+        return [
+            'total' => $total,
+            'page' => $page,
+            'per_page' => $perPage,
+            'last_page' => max(1, (int) ceil($total / $perPage)),
+            'stats' => ['workers' => (int) DB::table('labour')->where('company_id', $company)->count(), 'files' => (int) $stats->files + $legacyTotal, 'bytes' => (int) $stats->bytes, 'bytes_text' => DocumentZipService::human((int) $stats->bytes), 'types' => $types],
+            'zip_max_files' => DocumentZipService::maxFiles(),
+            'zip_max_bytes' => DocumentZipService::maxBytes(),
+            'folders' => $rows->map(function (LabourModel $l) use ($ready) {
+                $files = ($ready ? (int) $l->documents_count : 0) + (int) $l->legacy_files;
+                $bytes = $ready ? (int) ($l->documents_sum_size ?? 0) : 0;
+
+                return [
+                    'id' => (int) $l->labour_id,
+                    'full_name' => trim(trim((string) $l->labour_prefix) . ' ' . trim((string) $l->labour_fullname)),
+                    'name' => trim((string) $l->labour_fullname),
+                    'passport_number' => (string) $l->labour_passport_number,
+                    'status' => ['job' => (string) $l->labour_status_job, 'label_th' => status_job_label($l->labour_status_job)],
+                    'files' => $files,
+                    'bytes' => $bytes,
+                    'bytes_text' => $bytes ? DocumentZipService::human($bytes) : '-',
+                    'photo_url' => $l->hasPhoto() ? URL::temporarySignedRoute('portal.file', now()->addMinutes(WorkerProfile::LINK_MINUTES), ['labourModel' => $l->labour_id, 'key' => 'photo']) : null,
+                ];
+            })->values()->all(),
+        ];
+    }
+
+    /** Files of the whole company matching q (document name, file name, worker name / passport), newest first. */
+    public function searchFiles(CompanyUser $user, string $q, string $type = '', int $limit = 200): array
+    {
+        if (! LabourDocument::tableReady()) {
+            return ['total' => 0, 'files' => []];
+        }
+        $query = LabourDocument::query()->with('labour')
+            ->whereHas('labour', fn ($l) => $l->where('company_id', $user->company_id))
+            ->when($type !== '', fn ($x) => $x->where('name', $type));
+        if (($kw = trim($q)) !== '') {
+            $like = '%' . $kw . '%';
+            $query->where(fn ($w) => $w->where('name', 'LIKE', $like)->orWhere('original_name', 'LIKE', $like)
+                ->orWhereHas('labour', fn ($l) => $l->where('labour_fullname', 'LIKE', $like)->orWhere('labour_passport_number', 'LIKE', $like)));
+        }
+        $total = (clone $query)->count();
+        $rows = $query->orderByDesc('id')->limit(max(1, min(500, $limit)))->get();
+
+        return [
+            'total' => $total,
+            'files' => $rows->map(fn (LabourDocument $d) => [
+                'key' => WorkerProfile::documentKey($d),
+                'id' => (int) $d->id,
+                'name' => (string) $d->name,
+                'file_name' => $d->fileName(),
+                'ext' => $d->extension(),
+                'is_image' => $d->isImage(),
+                'size' => (int) $d->size,
+                'size_text' => $d->humanSize(),
+                'updated_at' => optional($d->updated_at)->toIso8601String(),
+                'labour' => ['id' => (int) $d->labour_id, 'full_name' => trim(trim((string) optional($d->labour)->labour_prefix) . ' ' . trim((string) optional($d->labour)->labour_fullname)), 'passport_number' => (string) optional($d->labour)->labour_passport_number],
+            ])->values()->all(),
+        ];
+    }
+
+    /**
+     * Signed URL that streams whole worker folders and/or single files as one zip (folder per worker when
+     * more than one). Anything outside the company is dropped; null when nothing is left.
+     */
+    public function zipSelectionLink(CompanyUser $user, array $labourIds, array $documentIds): ?array
+    {
+        $labours = $labourIds ? LabourModel::where('company_id', $user->company_id)->whereIn('labour_id', array_map('intval', $labourIds))->pluck('labour_id')->all() : [];
+        $documents = $documentIds && LabourDocument::tableReady()
+            ? LabourDocument::whereIn('id', array_map('intval', $documentIds))->whereHas('labour', fn ($l) => $l->where('company_id', $user->company_id))->pluck('id')->all()
+            : [];
+        if (! $labours && ! $documents) {
+            return null;
+        }
+        $expires = now()->addMinutes(WorkerProfile::LINK_MINUTES);
+
+        return [
+            'url' => URL::temporarySignedRoute('portal.zipSelection', $expires, ['labours' => implode(',', $labours), 'documents' => implode(',', $documents)]),
+            'labours' => count($labours),
+            'documents' => count($documents),
             'expires_at' => $expires->toIso8601String(),
         ];
     }

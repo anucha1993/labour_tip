@@ -48,6 +48,7 @@ Route::get('/portal-file/{labourModel}/{key}', [PortalController::class, 'file']
 // Employer portal reports: signed URLs issued by /api/portal/employer/reports (15 minutes).
 Route::get('/portal-report/{file}', [\App\Http\Controllers\api\EmployerApiController::class, 'downloadReport'])->middleware('signed')->name('portal.report');
 Route::get('/portal-zip/{labourModel}', [\App\Http\Controllers\api\EmployerApiController::class, 'zip'])->middleware('signed')->name('portal.zip');
+Route::get('/portal-zip-selection', [\App\Http\Controllers\api\EmployerApiController::class, 'zipSelectionStream'])->middleware('signed')->name('portal.zipSelection');
 
 // Shared document folders (no login; the token is the key). Rate-limited per IP.
 Route::prefix('share')->middleware('throttle:120,1')->group(function () {

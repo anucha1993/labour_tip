@@ -248,10 +248,31 @@ class EmployerApiTest extends TestCase
         $this->api($h)->postJson('/api/portal/employer/workers/' . $other->labour_id . '/zip', ['keys' => [(string) $doc->id]])->assertStatus(404);
         $this->get(str_replace('signature=', 'signature=x', $zip['url']))->assertForbidden();
 
+        // document explorer: folders with counts, company totals, file search, multi-folder zip
+        $ex = $this->api($h)->getJson('/api/portal/employer/documents')->assertOk()->json();
+        $this->assertSame(3, $ex['total']);
+        $myoFolder = collect($ex['folders'])->firstWhere('id', $myo->labour_id);
+        $this->assertSame(2, $myoFolder['files']);
+        $this->assertSame(2, $ex['stats']['files']);
+        $types = array_column($ex['stats']['types'], 'name'); sort($types);
+        $this->assertSame(['Passport', 'Visa'], $types);
+        $this->assertSame([$myo->labour_id], array_column($this->api($h)->getJson('/api/portal/employer/documents?only_files=1')->json('folders'), 'id'));
+        $this->assertSame(['ZIN MAR'], array_column($this->api($h)->getJson('/api/portal/employer/documents?q=ZIN')->json('folders'), 'name'));
+        $found = $this->api($h)->getJson('/api/portal/employer/documents/search?q=visa')->assertOk()->json();
+        $this->assertSame(1, $found['total']);
+        $this->assertSame('AA1234567', $found['files'][0]['labour']['passport_number']);
+        $this->assertSame(0, $this->api($h)->getJson('/api/portal/employer/documents/search?q=OTHER')->json('total'));
+        $sel = $this->api($h)->postJson('/api/portal/employer/documents/zip', ['labours' => [$myo->labour_id, $other->labour_id], 'documents' => [$visa->id]])->assertOk()->json();
+        $this->assertSame([1, 1], [$sel['labours'], $sel['documents']]); // the other company's worker was dropped
+        $res = $this->get($sel['url'])->assertOk();
+        $this->assertSame('application/zip', $res->headers->get('content-type'));
+        $this->assertStringStartsWith('PK', $res->streamedContent());
+        $this->api($h)->postJson('/api/portal/employer/documents/zip', ['labours' => [$other->labour_id]])->assertStatus(404);
+
         // every look is logged for the admin page
         $actions = EmployerAccessLog::where('company_user_id', $user->id)->orderBy('id')->pluck('action')->all();
         $this->assertSame(['login', 'list_workers', 'view_worker', 'download'], array_values(array_unique($actions)));
-        $this->assertSame(2, EmployerAccessLog::where('company_user_id', $user->id)->where('action', 'download')->count());
+        $this->assertSame(3, EmployerAccessLog::where('company_user_id', $user->id)->where('action', 'download')->count());
         $this->actingAs($this->admin())->get('/company/1/portal-users')->assertOk()->assertSee('ดาวน์โหลดเอกสาร')->assertSee('Passport – passport.pdf');
     }
 

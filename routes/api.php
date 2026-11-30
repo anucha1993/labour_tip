@@ -41,6 +41,9 @@ Route::prefix('portal')->middleware('portal.key')->group(function () {
             Route::get('/workers', [EmployerApiController::class, 'workers'])->name('api.employer.workers');
             Route::get('/workers/{id}', [EmployerApiController::class, 'worker'])->whereNumber('id')->name('api.employer.worker');
             Route::get('/workers/{id}/documents/{key}/link', [EmployerApiController::class, 'documentLink'])->whereNumber('id')->name('api.employer.documentLink');
+            Route::get('/documents', [EmployerApiController::class, 'documents'])->name('api.employer.documents');
+            Route::get('/documents/search', [EmployerApiController::class, 'searchDocuments'])->name('api.employer.documents.search');
+            Route::post('/documents/zip', [EmployerApiController::class, 'zipSelection'])->middleware('throttle:30,1')->name('api.employer.documents.zip');
             Route::post('/workers/{id}/zip', [EmployerApiController::class, 'zipLink'])->whereNumber('id')->middleware('throttle:30,1')->name('api.employer.zipLink');
         });
     });

@@ -311,6 +311,56 @@ class EmployerApiController extends Controller
         return response()->json(['ok' => true] + $link);
     }
 
+    /** GET /api/portal/employer/documents?q=&status=&only_files=&sort=&page= — explorer root: one folder per worker */
+    public function documents(Request $request)
+    {
+        return response()->json(['ok' => true] + $this->data->folders($this->scoped($request), $request->query()));
+    }
+
+    /** GET /api/portal/employer/documents/search?q=&type= — files across the company */
+    public function searchDocuments(Request $request)
+    {
+        $user = $this->scoped($request);
+        $q = trim((string) $request->query('q', ''));
+        $out = $this->data->searchFiles($user, $q, trim((string) $request->query('type', '')), (int) $request->query('limit', 200));
+        EmployerAccessLog::record($user, 'list_workers', null, 'ค้นหาไฟล์: ' . ($q !== '' ? $q : '(ทั้งหมด)'), $this->ip($request));
+
+        return response()->json(['ok' => true] + $out);
+    }
+
+    /** POST /api/portal/employer/documents/zip {labours[], documents[]} — signed link for a multi-folder zip */
+    public function zipSelection(Request $request)
+    {
+        $user = $this->scoped($request);
+        $in = $request->validate([
+            'labours' => ['nullable', 'array', 'max:' . \App\Services\DocumentZipService::maxFiles()], 'labours.*' => ['integer'],
+            'documents' => ['nullable', 'array', 'max:' . \App\Services\DocumentZipService::maxFiles()], 'documents.*' => ['integer'],
+        ]);
+        $link = $this->data->zipSelectionLink($user, $in['labours'] ?? [], $in['documents'] ?? []);
+        if (! $link) {
+            return response()->json(['message' => 'document_not_found'], 404);
+        }
+        EmployerAccessLog::record($user, 'download', null, 'zip ' . $link['labours'] . ' โฟลเดอร์ + ' . $link['documents'] . ' ไฟล์', $this->ip($request));
+
+        return response()->json(['ok' => true] + $link);
+    }
+
+    /** GET /portal-zip-selection?labours=1,2&documents=3,4 (temporary signed URL): streams the selection as one zip. */
+    public function zipSelectionStream(Request $request, \App\Services\DocumentZipService $zipper)
+    {
+        $ids = fn (string $k) => array_values(array_filter(array_map('intval', explode(',', (string) $request->query($k, '')))));
+        $labours = $ids('labours') ? \App\Models\labour\LabourModel::with('company')->whereIn('labour_id', $ids('labours'))->get() : collect();
+        $documents = $ids('documents') && \App\Models\labour\LabourDocument::tableReady() ? \App\Models\labour\LabourDocument::with('labour.company')->whereIn('id', $ids('documents'))->get() : collect();
+        try {
+            $entries = $zipper->entries($labours, $documents);
+        } catch (\InvalidArgumentException $e) {
+            abort(404, $e->getMessage());
+        }
+        $company = optional($labours->first() ?: optional($documents->first())->labour)->company;
+
+        return $zipper->stream($entries, \App\Services\DocumentZipService::nameFor($labours, $documents, $company ? $company->company_name : null));
+    }
+
     /** POST /api/portal/employer/workers/{id}/zip {keys[]} — signed link that streams the chosen files as one zip */
     public function zipLink(Request $request, int $id)
     {
