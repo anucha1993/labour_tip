@@ -311,6 +311,40 @@ class EmployerApiController extends Controller
         return response()->json(['ok' => true] + $link);
     }
 
+    /** POST /api/portal/employer/workers/{id}/zip {keys[]} — signed link that streams the chosen files as one zip */
+    public function zipLink(Request $request, int $id)
+    {
+        $user = $this->scoped($request);
+        $in = $request->validate(['keys' => ['required', 'array', 'min:1', 'max:200'], 'keys.*' => ['string', 'max:60']]);
+        $link = $this->data->zipLink($user, $id, $in['keys']);
+        if (! $link) {
+            return response()->json(['message' => 'document_not_found'], 404);
+        }
+        EmployerAccessLog::record($user, 'download', $id, 'zip ' . $link['files'] . ' ไฟล์', $this->ip($request));
+
+        return response()->json(['ok' => true] + $link);
+    }
+
+    /** GET /portal-zip/{labourModel}?keys=a,b (temporary signed URL): streams the files as one zip, no login. */
+    public function zip(Request $request, \App\Models\labour\LabourModel $labourModel, \App\Services\DocumentZipService $zipper)
+    {
+        $keys = array_filter(explode(',', (string) $request->query('keys', '')));
+        $documents = collect();
+        foreach ($labourModel->documentList() as $doc) {
+            if (in_array(\App\Services\Portal\WorkerProfile::documentKey($doc), $keys, true)) {
+                $doc->setRelation('labour', $labourModel);
+                $documents->push($doc);
+            }
+        }
+        try {
+            $entries = $zipper->entries(collect(), $documents);
+        } catch (\InvalidArgumentException $e) {
+            abort(404, $e->getMessage());
+        }
+
+        return $zipper->stream($entries, \App\Services\DocumentZipService::nameFor(collect([$labourModel]), collect()));
+    }
+
     /** GET /portal-report/{file} (temporary signed URL): the Excel / PDF built by report(). */
     public function downloadReport(Request $request, string $file)
     {

@@ -209,6 +209,14 @@ class EmployerApiTest extends TestCase
         $this->assertSame(['ZIN MAR'], array_column($this->api($h)->getJson('/api/portal/employer/workers?q=AA2222')->json('workers'), 'name'));
         $this->assertSame(['ZIN MAR', 'MYO MIN AUNG'], array_column($this->api($h)->getJson('/api/portal/employer/workers?sort=visa_end&dir=desc')->json('workers'), 'name'));
         $this->assertSame(0, $this->api($h)->getJson('/api/portal/employer/workers?q=OTHER')->json('total'));
+        $this->assertSame(['ZIN MAR'], array_column($this->api($h)->getJson('/api/portal/employer/workers?nationality[]=lao')->json('workers'), 'name'));
+        $this->assertSame(['ZIN MAR'], array_column($this->api($h)->getJson('/api/portal/employer/workers?sex=female')->json('workers'), 'name'));
+        $this->assertSame(['MYO MIN AUNG'], array_column($this->api($h)->getJson('/api/portal/employer/workers?date_field=visa_end&date_from=2026-12-01&date_to=2026-12-31')->json('workers'), 'name'));
+        $this->assertSame(['MYO MIN AUNG'], array_column($this->api($h)->getJson('/api/portal/employer/workers?expiring=all&within=30')->json('workers'), 'name'));
+        $this->assertSame(['MYO MIN AUNG'], array_column($this->api($h)->getJson('/api/portal/employer/workers?expired=all')->json('workers'), 'name'));
+        $facets = $this->api($h)->getJson('/api/portal/employer/workers')->json('facets');
+        $this->assertSame(['myanmar', 'lao'], array_column($facets['nationalities'], 'code'));
+        $this->assertSame(['job' => 2, 'resign' => 1, 'escape' => 0, 'all' => 3], $facets['status_counts']);
         $p = $this->api($h)->getJson('/api/portal/employer/workers?per_page=1&page=2')->json();
         $this->assertSame([2, 2, 1], [$p['last_page'], $p['page'], count($p['workers'])]);
 
@@ -227,9 +235,23 @@ class EmployerApiTest extends TestCase
         $this->get($link['url'])->assertOk();
         $this->api($h)->getJson('/api/portal/employer/workers/' . $other->labour_id . '/documents/' . $doc->id . '/link')->assertStatus(404);
 
+        // zip of chosen files: unknown keys dropped, signed stream on the admin domain, other company's worker 404
+        Storage::disk('public')->put('AA1234567/visa.pdf', '%PDF-1.4 visa');
+        $visa = $myo->documents()->create(['name' => 'Visa', 'disk' => 'public', 'path' => 'AA1234567/visa.pdf', 'original_name' => 'visa.pdf', 'size' => 13, 'mime' => 'application/pdf']);
+        $zip = $this->api($h)->postJson('/api/portal/employer/workers/' . $myo->labour_id . '/zip', ['keys' => [(string) $doc->id, (string) $visa->id, 'nope']])->assertOk()->json();
+        $this->assertSame(2, $zip['files']);
+        $this->assertStringStartsWith('http://admin.test/portal-zip/' . $myo->labour_id . '?', $zip['url']);
+        $res = $this->get($zip['url'])->assertOk();
+        $this->assertSame('application/zip', $res->headers->get('content-type'));
+        $this->assertStringStartsWith('PK', $res->streamedContent());
+        $this->api($h)->postJson('/api/portal/employer/workers/' . $myo->labour_id . '/zip', ['keys' => ['nope']])->assertStatus(404);
+        $this->api($h)->postJson('/api/portal/employer/workers/' . $other->labour_id . '/zip', ['keys' => [(string) $doc->id]])->assertStatus(404);
+        $this->get(str_replace('signature=', 'signature=x', $zip['url']))->assertForbidden();
+
         // every look is logged for the admin page
         $actions = EmployerAccessLog::where('company_user_id', $user->id)->orderBy('id')->pluck('action')->all();
         $this->assertSame(['login', 'list_workers', 'view_worker', 'download'], array_values(array_unique($actions)));
+        $this->assertSame(2, EmployerAccessLog::where('company_user_id', $user->id)->where('action', 'download')->count());
         $this->actingAs($this->admin())->get('/company/1/portal-users')->assertOk()->assertSee('ดาวน์โหลดเอกสาร')->assertSee('Passport – passport.pdf');
     }
 

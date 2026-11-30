@@ -117,10 +117,15 @@ class EmployerData
      * Paginated worker list. Filters: q, status (job|resign|escape|all), expiring (type) + within (days),
      * expired (type), sort (see SORTS) + dir, page, per_page.
      */
+    /**
+     * Paginated worker list. Filters (same set as the report builder): q, status (job|resign|escape|all),
+     * nationality[] (codes), sex, date_field + date_from/date_to (EmployerReports::DATE_FIELDS keys),
+     * expiring (type|all) + within (days), expired (type|all), sort (see SORTS) + dir, page, per_page.
+     */
     public function workers(CompanyUser $user, array $f): array
     {
         $thresholds = $this->expiry->thresholds();
-        $q = LabourModel::query()->with(['agency'])->where('company_id', $user->company_id);
+        $q = LabourModel::query()->where('company_id', $user->company_id);
 
         $status = $f['status'] ?? 'job';
         if (in_array($status, ['job', 'resign', 'escape'], true)) {
@@ -128,17 +133,51 @@ class EmployerData
         }
         if (($kw = trim((string) ($f['q'] ?? ''))) !== '') {
             $like = '%' . $kw . '%';
-            $q->where(fn (Builder $w) => $w->where('labour_fullname', 'LIKE', $like)->orWhere('labour_passport_number', 'LIKE', $like)->orWhere('labour_workpremit_number', 'LIKE', $like)->orWhere('labour_visa_number', 'LIKE', $like));
+            $q->where(fn (Builder $w) => $w->where('labour_fullname', 'LIKE', $like)->orWhere('labour_passport_number', 'LIKE', $like)->orWhere('labour_workpremit_number', 'LIKE', $like)->orWhere('labour_visa_number', 'LIKE', $like)->orWhere('labour_labour_number', 'LIKE', $like));
+        }
+        $nat = array_values(array_filter((array) ($f['nationality'] ?? []), fn ($v) => is_string($v) && $v !== ''));
+        if ($nat) {
+            $q->whereIn(DB::raw("COALESCE(NULLIF(labour_nationality, ''), '-')"), $nat);
+        }
+        if (in_array($f['sex'] ?? '', ['male', 'female'], true)) {
+            $q->where('labour_sex', $f['sex']);
+        }
+        if (isset(EmployerReports::DATE_FIELDS[$f['date_field'] ?? ''])) {
+            $column = EmployerReports::DATE_FIELDS[$f['date_field']][1];
+            $from = $this->isoDate($f['date_from'] ?? null);
+            $to = $this->isoDate($f['date_to'] ?? null);
+            if ($from) {
+                $q->where($column, '>=', $from);
+            }
+            if ($to) {
+                $q->where($column, '<=', $to);
+            }
+            if ($from || $to) {
+                $q->whereNotNull($column);
+            }
         }
         $today = Carbon::today()->toDateString();
-        if (isset(self::TYPES[$f['expiring'] ?? ''])) {
-            $column = self::TYPES[$f['expiring']];
-            $within = max(1, min(365, (int) ($f['within'] ?? $thresholds[$f['expiring']] ?? 30)));
-            $q->whereNotNull($column)->whereBetween($column, [$today, Carbon::today()->addDays($within)->toDateString()]);
+        $expiring = $f['expiring'] ?? '';
+        if ($expiring === 'all' || isset(self::TYPES[$expiring])) {
+            $within = isset($f['within']) && is_numeric($f['within']) ? max(1, min(365, (int) $f['within'])) : null;
+            $types = $expiring === 'all' ? array_keys(self::TYPES) : [$expiring];
+            $q->where(function (Builder $w) use ($types, $within, $thresholds, $today) {
+                foreach ($types as $t) {
+                    $column = self::TYPES[$t];
+                    $cut = Carbon::today()->addDays($within ?? ($thresholds[$t] ?? 30))->toDateString();
+                    $w->orWhere(fn (Builder $x) => $x->whereNotNull($column)->whereBetween($column, [$today, $cut]));
+                }
+            });
         }
-        if (isset(self::TYPES[$f['expired'] ?? ''])) {
-            $column = self::TYPES[$f['expired']];
-            $q->whereNotNull($column)->where($column, '<', $today);
+        $expired = $f['expired'] ?? '';
+        if ($expired === 'all' || isset(self::TYPES[$expired])) {
+            $types = $expired === 'all' ? array_keys(self::TYPES) : [$expired];
+            $q->where(function (Builder $w) use ($types, $today) {
+                foreach ($types as $t) {
+                    $column = self::TYPES[$t];
+                    $w->orWhere(fn (Builder $x) => $x->whereNotNull($column)->where($column, '<', $today));
+                }
+            });
         }
         $sort = self::SORTS[$f['sort'] ?? 'name'] ?? 'labour_fullname';
         $dir = ($f['dir'] ?? 'asc') === 'desc' ? 'desc' : 'asc';
@@ -155,8 +194,38 @@ class EmployerData
             'per_page' => $perPage,
             'last_page' => max(1, (int) ceil($total / $perPage)),
             'thresholds' => $thresholds,
+            'facets' => $this->facets((int) $user->company_id),
             'workers' => $rows->map(fn (LabourModel $l) => $this->row($l, $thresholds))->values()->all(),
         ];
+    }
+
+    /** Filter options of this company: nationalities with counts, head-count per status. */
+    public function facets(int $company): array
+    {
+        $nat = DB::table('labour')->leftJoin('nationality', 'nationality.code', '=', 'labour.labour_nationality')
+            ->where('labour.company_id', $company)
+            ->selectRaw("COALESCE(NULLIF(labour.labour_nationality, ''), '-') AS code, COALESCE(nationality.name_th, labour.labour_nationality) AS name, COUNT(*) AS n")
+            ->groupBy('code', 'name')->orderByDesc('n')->get()
+            ->map(fn ($r) => ['code' => $r->code, 'name' => $r->name ?: $r->code, 'count' => (int) $r->n])->all();
+        $status = DB::table('labour')->where('company_id', $company)->selectRaw('labour_status_job AS s, COUNT(*) AS n')->groupBy('s')->pluck('n', 's');
+
+        return [
+            'nationalities' => $nat,
+            'status_counts' => ['job' => (int) ($status['job'] ?? 0), 'resign' => (int) ($status['resign'] ?? 0), 'escape' => (int) ($status['escape'] ?? 0), 'all' => (int) $status->sum()],
+            'date_fields' => array_map(fn ($d) => $d[0], EmployerReports::DATE_FIELDS),
+        ];
+    }
+
+    private function isoDate($v): ?string
+    {
+        if (! is_string($v) || $v === '') {
+            return null;
+        }
+        try {
+            return Carbon::parse($v)->toDateString();
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     /** One worker of this company (null when it belongs to someone else). Same JSON as the worker portal. */
@@ -170,6 +239,39 @@ class EmployerData
         unset($data['agency']); // commercial detail, not for employers
 
         return $data;
+    }
+
+    /**
+     * Signed URL (15 min) that streams the chosen documents of one worker as a zip. Keys not belonging to
+     * the worker are dropped; null when nothing is left or the worker is not this employer's.
+     *
+     * @return array{url:string, files:int, file_name:string, expires_at:string}|null
+     */
+    public function zipLink(CompanyUser $user, int $labourId, array $keys): ?array
+    {
+        $labour = LabourModel::where('labour_id', $labourId)->where('company_id', $user->company_id)->first();
+        if (! $labour) {
+            return null;
+        }
+        $valid = [];
+        foreach ($labour->documentList() as $doc) {
+            $k = WorkerProfile::documentKey($doc);
+            if (in_array($k, $keys, true) && $doc->exists()) {
+                $valid[] = $k;
+            }
+        }
+        if (! $valid) {
+            return null;
+        }
+        $expires = now()->addMinutes(WorkerProfile::LINK_MINUTES);
+        $name = \App\Services\DocumentZipService::nameFor(collect([$labour]), collect()) . '.zip';
+
+        return [
+            'url' => URL::temporarySignedRoute('portal.zip', $expires, ['labourModel' => $labour->labour_id, 'keys' => implode(',', $valid)]),
+            'files' => count($valid),
+            'file_name' => $name,
+            'expires_at' => $expires->toIso8601String(),
+        ];
     }
 
     public function documentLink(CompanyUser $user, int $labourId, string $key): ?array
