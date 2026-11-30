@@ -35,6 +35,12 @@ return [
         'key' => env('PORTAL_API_KEY'),
     ],
 
+    // Employer portal (employer.importer168.com): where invite / reset links point, session token life.
+    'employer' => [
+        'url' => env('EMPLOYER_PORTAL_URL', 'https://employer.importer168.com'),
+        'token_hours' => (int) env('EMPLOYER_TOKEN_HOURS', 12),
+    ],
+
     'google' => [
         'translate_key' => env('GOOGLE_TRANSLATE_API_KEY'),
         // Cloud Vision OCR for the AI document reader; falls back to the translate key when unset.

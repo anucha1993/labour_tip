@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\api\EmployerApiController;
 use App\Http\Controllers\api\PortalController;
 use Illuminate\Support\Facades\Route;
 
@@ -15,4 +16,24 @@ Route::prefix('portal')->middleware('portal.key')->group(function () {
     Route::post('/login', [PortalController::class, 'login'])->middleware('throttle:portal-login')->name('api.portal.login');
     Route::get('/labours/{labourModel}', [PortalController::class, 'show'])->name('api.portal.show');
     Route::get('/labours/{labourModel}/documents/{key}/link', [PortalController::class, 'documentLink'])->name('api.portal.documentLink');
+
+    // ---- employer portal (employer.importer168.com): accounts live in company_users, managed from the admin UI
+    Route::prefix('employer')->group(function () {
+        Route::post('/login', [EmployerApiController::class, 'login'])->middleware('throttle:employer-login')->name('api.employer.login');
+        Route::post('/staff-login', [EmployerApiController::class, 'staffLogin'])->middleware('throttle:employer-login')->name('api.employer.staffLogin');
+        Route::post('/password/set', [EmployerApiController::class, 'setPassword'])->middleware('throttle:20,1')->name('api.employer.setPassword');
+        Route::post('/password/forgot', [EmployerApiController::class, 'forgot'])->middleware('throttle:employer-login')->name('api.employer.forgot');
+
+        Route::middleware('employer.token')->group(function () {
+            Route::post('/logout', [EmployerApiController::class, 'logout'])->name('api.employer.logout');
+            Route::get('/me', [EmployerApiController::class, 'me'])->name('api.employer.me');
+            Route::get('/companies', [EmployerApiController::class, 'companies'])->name('api.employer.companies');
+            Route::post('/company', [EmployerApiController::class, 'selectCompany'])->name('api.employer.selectCompany');
+            Route::patch('/me/password', [EmployerApiController::class, 'changePassword'])->name('api.employer.changePassword');
+            Route::get('/dashboard', [EmployerApiController::class, 'dashboard'])->name('api.employer.dashboard');
+            Route::get('/workers', [EmployerApiController::class, 'workers'])->name('api.employer.workers');
+            Route::get('/workers/{id}', [EmployerApiController::class, 'worker'])->whereNumber('id')->name('api.employer.worker');
+            Route::get('/workers/{id}/documents/{key}/link', [EmployerApiController::class, 'documentLink'])->whereNumber('id')->name('api.employer.documentLink');
+        });
+    });
 });

@@ -6,6 +6,7 @@
 @section('content')
     <x-page-header title="แก้ไข: {{ $company->company_name }}" subtitle="แก้ไขล่าสุดโดย {{ $company->updated_by ?: $company->created_by ?: '-' }} {{ fmt_datetime($company->updated_at, '') }}">
         <a href="{{ route('labour.index', ['company_id' => $company->company_id]) }}" class="btn btn-soft"><i class="mdi mdi-account-multiple"></i> ดูแรงงานของบริษัทนี้</a>
+        @can('company.portal_users')<a href="{{ route('company.users.index', $company->company_id) }}" class="btn btn-soft"><i class="mdi mdi-account-key"></i> บัญชีนายจ้าง</a>@endcan
         <a href="{{ route('company.index') }}" class="btn btn-soft"><i class="mdi mdi-arrow-left"></i> กลับ</a>
     </x-page-header>
 

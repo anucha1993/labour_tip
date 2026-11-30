@@ -71,6 +71,9 @@
                                 </td>
                                 <td><x-status-badge :value="$c->company_status" type="enable" /></td>
                                 <td class="td-actions">
+                                    @can('company.portal_users')
+                                        <a href="{{ route('company.users.index', $c->company_id) }}" class="btn btn-soft btn-sm" title="บัญชีนายจ้าง (employer portal)"><i class="mdi mdi-account-key"></i></a>
+                                    @endcan
                                     @if ($canEdit)
                                         <a href="{{ route('company.edit', $c->company_id) }}" class="btn btn-soft btn-sm" title="แก้ไข"><i class="mdi mdi-pencil"></i> แก้ไข</a>
                                     @endif

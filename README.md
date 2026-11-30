@@ -34,6 +34,17 @@ Laravel 8 · PHP 8.x · MySQL · Bootstrap 5.3 (local copy in `public/vendor/boo
 
 `app/Support/Permissions.php` (รายการสิทธิ์ + ค่าเริ่มต้น + อ่านตาราง), `app/Providers/AuthServiceProvider.php` (Gate), `app/Http/Middleware/CheckPermission.php` (alias `perm`), `app/Http/Controllers/member/RoleController.php` + `resources/views/roles/index.blade.php` (หน้า UI), helper `user_can()` ใน `app/Support/helpers.php`, migration `2026_11_06_000001_create_roles_tables.php`, เทสต์ `tests/Feature/RolePermissionTest.php`
 
+## ระบบนายจ้าง (employer portal, โปรเจคแยก `labour_employer` → employer.importer168.com)
+
+นายจ้างเข้าดูข้อมูลแรงงานของบริษัทตัวเองบนเดสก์ท็อป ระบบนี้ (Admin) เป็นเจ้าของบัญชีและข้อมูลทั้งหมด portal เป็นแค่หน้าจอ
+
+- **บัญชีนายจ้าง** จัดการที่เมนู บริษัท → ปุ่มกุญแจ / "บัญชีนายจ้าง" (`/company/{id}/portal-users`, สิทธิ์ `company.portal_users` Admin ได้โดยค่าเริ่มต้น): เพิ่มชื่อ+อีเมล+บทบาท (owner/staff) → ระบบส่งอีเมลเชิญให้ตั้งรหัสผ่านเอง (ลิงก์ใช้ครั้งเดียว 72 ชม.), ส่งซ้ำ/รีเซ็ต (2 ชม.), เปิด/ปิด (ปิด = ออกจากระบบทุกเครื่องทันที), ลบ, ดู log 50 รายการล่าสุดว่าใครดู/ดาวน์โหลดอะไร ถ้า MAIL_* ยังไม่ตั้ง หน้าจะโชว์ลิงก์ให้คัดลอกส่งเอง
+- ตาราง (migration `2026_11_30_000001`): `company_users` (1 คน 1 บริษัท, รหัสผ่าน bcrypt, ล็อก 15 นาทีเมื่อผิด 5 ครั้ง), `company_user_links` (token เชิญ/รีเซ็ต เก็บ sha256), `employer_tokens` (token session 12 ชม. `EMPLOYER_TOKEN_HOURS`), `employer_access_logs`
+- API `/api/portal/employer/*` (`app/Http/Controllers/api/EmployerApiController.php`, ต้องมี `X-Portal-Key` ทุกเส้น และ `X-Employer-Token` หลัง login): `login` (throttle `employer-login`), `password/set`, `password/forgot`, `logout`, `me`, `me/password`, `dashboard`, `workers` (q/status/expiring+within/expired/sort/dir/page/per_page), `workers/{id}` (JSON เดียวกับ portal แรงงาน ตัด agency ออก), `workers/{id}/documents/{key}/link` (ลิงก์ signed 15 นาที route `portal.file` เดิม) ทุก query ล็อก `company_id` จาก token ใน `app/Services/Employer/EmployerData.php`; บัญชี/ล็อกอิน/ลิงก์ใน `EmployerAccounts.php`; อีเมล `App\Mail\EmployerLink` (`EMPLOYER_PORTAL_URL` = ปลายทางลิงก์)
+- ไม่ส่งให้นายจ้าง: `labour_note`, ข้อมูลเอเจนซี่, ประวัติการแก้ไขภายใน ทุกการดู/ดาวน์โหลดถูกบันทึก (`EmployerAccessLog::record`)
+- **มุมมองเจ้าหน้าที่** (migration `2026_11_30_000002`): ผู้ใช้ระบบนี้ที่เป็น MasterAdmin (หรือโปรไฟล์ที่ได้สิทธิ์ `company.portal_view` "มุมมองนายจ้าง") เข้า portal นายจ้างได้ที่ `/staff/login` ด้วยอีเมล+รหัสผ่านของบัญชี Admin ตัวเอง แล้วเลือกบริษัทใดก็ได้ (`POST /api/portal/employer/staff-login`, `GET companies?q=`, `POST company {company_id}`) token ของเจ้าหน้าที่เก็บ `users.id` + บริษัทที่กำลังดูใน `employer_tokens.user_id/company_id` (`company_user_id` เป็น null) ทุกการดูบันทึกใน `employer_access_logs.user_id` และแสดงในหน้าบัญชีนายจ้างพร้อมป้าย "เจ้าหน้าที่" ปิดบัญชี Admin = token หลุดทันที
+- เทสต์ `tests/Feature/EmployerApiTest.php`; ฝั่ง portal ดู README ของโปรเจค `labour_employer`
+
 ## Dashboard วิเคราะห์ข้อมูล (`/dashboard`)
 
 เมนู **Dashboard** แยกจากหน้าแรก (หน้าแรกยังเป็นแจ้งเตือนเอกสารใกล้หมดอายุเหมือนเดิม) ต้องมีสิทธิ์ `analytics.view` (Admin/MasterAdmin โดยค่าเริ่มต้น migration `2026_11_06_000002`) ตัวกรองบริษัทและช่วงเวลา 6/12/24 เดือน ตัวเลขคำนวณใน `app/Services/AnalyticsService.php` (SQL ล้วน รองรับ MySQL และ SQLite) cache 10 นาทีต่อชุดตัวกรอง กราฟใช้ Chart.js 4 จาก cdnjs โหลดเฉพาะหน้านี้ สีตามประเภทเอกสาร (วีซ่าน้ำเงิน พาสปอร์ตม่วง ใบอนุญาตส้ม 90 วันเขียว) กดที่กราฟ/การ์ดไปหน้ารายชื่อที่กรองไว้แล้ว

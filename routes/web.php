@@ -8,6 +8,7 @@ use App\Http\Controllers\ai\AiChatLogController;
 use App\Http\Controllers\api\PortalController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\company\CompanyController;
+use App\Http\Controllers\company\CompanyUserController;
 use App\Http\Controllers\documents\DocumentExplorerController;
 use App\Http\Controllers\documents\DocumentShareController;
 use App\Http\Controllers\ExportExcelExpire\LabourExpireDay90Controller;
@@ -127,6 +128,13 @@ Route::middleware('auth')->group(function () {
         Route::put('/company/update/{companyModel}', [CompanyController::class, 'update'])->name('company.update');
     });
     Route::delete('/company/delete/{companyModel}', [CompanyController::class, 'destroy'])->name('company.delete')->middleware('perm:company.delete');
+    Route::middleware('perm:company.portal_users')->group(function () {
+        Route::get('/company/{companyModel}/portal-users', [CompanyUserController::class, 'index'])->name('company.users.index');
+        Route::post('/company/{companyModel}/portal-users', [CompanyUserController::class, 'store'])->name('company.users.store');
+        Route::post('/company/portal-users/{companyUser}/resend', [CompanyUserController::class, 'resend'])->name('company.users.resend');
+        Route::patch('/company/portal-users/{companyUser}', [CompanyUserController::class, 'update'])->name('company.users.update');
+        Route::delete('/company/portal-users/{companyUser}', [CompanyUserController::class, 'destroy'])->name('company.users.destroy');
+    });
 
     // Address cascade (used by the company form)
     Route::post('/province', [CompanyController::class, 'province'])->name('province');

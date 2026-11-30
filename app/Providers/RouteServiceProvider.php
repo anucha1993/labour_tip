@@ -61,6 +61,13 @@ class RouteServiceProvider extends ServiceProvider
         });
 
         // Worker portal login: the portal server forwards the worker's IP in X-Client-Ip.
+        // Employer portal login: by e-mail + the employer's IP forwarded in X-Client-Ip.
+        RateLimiter::for('employer-login', function (Request $request) {
+            $who = strtolower(trim((string) $request->input('email'))) . '|' . ($request->header('X-Client-Ip') ?: $request->ip());
+
+            return Limit::perMinute(10)->by($who);
+        });
+
         RateLimiter::for('portal-login', function (Request $request) {
             $who = strtoupper(trim((string) $request->input('passport'))) . '|' . ($request->header('X-Client-Ip') ?: $request->ip());
 

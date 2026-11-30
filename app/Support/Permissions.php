@@ -47,6 +47,8 @@ class Permissions
                 'company.create' => ['เพิ่ม', 'เพิ่มบริษัท'],
                 'company.edit' => ['แก้ไข', 'แก้ไขบริษัท'],
                 'company.delete' => ['ลบ', 'ลบบริษัท'],
+                'company.portal_users' => ['บัญชีนายจ้าง', 'จัดการบัญชีเข้าใช้ระบบนายจ้าง (employer portal): เชิญ ปิด รีเซ็ตรหัส ดูประวัติการเข้าใช้'],
+                'company.portal_view' => ['มุมมองนายจ้าง', 'เข้าระบบนายจ้าง (employer portal) ด้วยบัญชี Admin ของตัวเอง แล้วเลือกดูบริษัทใดก็ได้ (MasterAdmin ได้เสมอ)'],
             ]],
             'agency' => ['label' => 'เอเจนซี่', 'icon' => 'mdi-earth', 'items' => [
                 'agency.view' => ['ดู', 'ดูรายชื่อเอเจนซี่'],
@@ -135,7 +137,7 @@ class Permissions
             'company.create', 'company.edit',
             'agency.create', 'agency.edit',
             'documents.upload', 'documents.rename', 'documents.share',
-            'admin.settings', 'analytics.view',
+            'admin.settings', 'analytics.view', 'company.portal_users',
         ]);
 
         return match ($role) {

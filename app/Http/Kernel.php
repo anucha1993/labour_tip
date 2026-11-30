@@ -67,6 +67,7 @@ class Kernel extends HttpKernel
         'type' => \App\Http\Middleware\IsAdmin::class,
         'role' => \App\Http\Middleware\CheckRole::class,
         'perm' => \App\Http\Middleware\CheckPermission::class,
+        'employer.token' => \App\Http\Middleware\VerifyEmployerToken::class,
         'portal.key' => \App\Http\Middleware\VerifyPortalKey::class,
     ];
 }
