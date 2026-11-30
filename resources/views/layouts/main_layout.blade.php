@@ -148,6 +148,13 @@
                 <i class="mdi mdi-bell"></i>
                 @if ($expiryTotal > 0)<span class="dot">{{ $expiryTotal > 99 ? '99+' : $expiryTotal }}</span>@endif
             </a>
+            @can('tickets.view')
+            @php $ticketUnread = $ticketUnread ?? \App\Services\Employer\EmployerTickets::staffUnreadCount(); @endphp
+            <a href="{{ route('tickets.index', ['status' => 'unread']) }}" class="icon-btn" title="เรื่องแจ้งจากนายจ้าง: ข้อความใหม่ {{ $ticketUnread }} เรื่อง">
+                <i class="mdi mdi-ticket"></i>
+                @if ($ticketUnread > 0)<span class="dot">{{ $ticketUnread > 99 ? '99+' : $ticketUnread }}</span>@endif
+            </a>
+            @endcan
             <button type="button" class="icon-btn" data-theme-toggle title="สลับโหมดสว่าง/มืด"><i class="mdi mdi-weather-night"></i></button>
 
             <div class="dropdown">

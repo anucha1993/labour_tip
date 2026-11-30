@@ -535,7 +535,7 @@ class EmployerApiTest extends TestCase
         $this->assertSame(0, $this->api(['X-Employer-Token' => $t2])->getJson('/api/portal/employer/tickets')->json('total'));
 
         // admin UI: list with badge, detail, reply with status change -> employer mailed, internal note hidden from the employer
-        $this->actingAs($this->admin())->get('/tickets')->assertOk()->assertSee('วันเกิดผิด')->assertSee('แสงลินฟู้ดส์')->assertSee('เรื่องแจ้งจากนายจ้าง');
+        $this->actingAs($this->admin())->get('/tickets')->assertOk()->assertSee('วันเกิดผิด')->assertSee('แสงลินฟู้ดส์')->assertSee('เรื่องแจ้งจากนายจ้าง')->assertSee('ข้อความใหม่ 1 เรื่อง'); // sidebar + topbar badge
         $this->actingAs($this->admin())->get('/tickets/' . $ticket->id)->assertOk()->assertSee('06/12/1996')->assertSee('passport.pdf')->assertSee('MYO MIN AUNG')->assertSee('ZIN MAR')->assertSee('แรงงาน (2)');
         $this->actingAs($this->admin())->get('/tickets?q=ZIN')->assertOk()->assertSee('วันเกิดผิด')->assertSee('+1');
         $this->assertFalse($ticket->fresh()->staff_unread);
