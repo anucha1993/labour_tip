@@ -38,6 +38,8 @@ return [
     // Tickets raised on the employer portal: comma-separated staff addresses to notify (empty = no mail).
     'tickets' => [
         'notify' => env('TICKET_NOTIFY_EMAIL', ''),
+        // Tickets waiting for the employer (รอนายจ้างตอบ / แก้ไขแล้ว) close by themselves after this many hours (0 = never).
+        'auto_close_hours' => (int) env('TICKET_AUTO_CLOSE_HOURS', 24),
     ],
 
     // Employer portal (employer.importer168.com): where invite / reset links point, session token life.

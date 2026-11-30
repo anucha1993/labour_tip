@@ -53,6 +53,9 @@ class EmployerTicketMessage extends Model
         if ($this->isStaff()) {
             return optional($this->staff)->name ?: 'เจ้าหน้าที่';
         }
+        if ($this->company_user_id === null) {
+            return 'ระบบ';
+        }
 
         return optional($this->employer)->name ?: 'บัญชีที่ถูกลบ';
     }

@@ -15,7 +15,8 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule)
     {
-        // $schedule->command('inspire')->hourly();
+        // Employer-portal tickets the employer never answered (needs the cron: * * * * * php artisan schedule:run).
+        $schedule->command('tickets:auto-close')->hourly();
     }
 
     /**

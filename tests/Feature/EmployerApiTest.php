@@ -518,6 +518,7 @@ class EmployerApiTest extends TestCase
         $this->assertSame('r2', $ticket->files()->first()->disk);
         Storage::disk('local')->assertMissing($ticket->files()->first()->path);
         Mail::assertSent(EmployerTicketMail::class, fn (EmployerTicketMail $m) => $m->hasTo('ops@importer.test') && $m->hasTo('boss@importer.test') && ! $m->toEmployer && str_contains($m->url, '/tickets/' . $ticket->id));
+        Mail::assertSent(EmployerTicketMail::class, fn (EmployerTicketMail $m) => $m->hasTo('hr@saenglin.test') && $m->toEmployer && $m->event === 'รับเรื่องของคุณแล้ว'); // confirmation to the employer
         $this->assertSame('ticket', EmployerAccessLog::latest('id')->first()->action);
 
         // the employer's list and detail (own company only)
@@ -565,6 +566,7 @@ class EmployerApiTest extends TestCase
         $this->assertNotNull($ticket->fresh()->resolved_at);
         $this->api($h)->post('/api/portal/employer/tickets/' . $ticket->id . '/reply', ['body' => 'ยังไม่ตรงครับ'])->assertOk()->assertJsonPath('status', 'open');
         $this->api($h)->post('/api/portal/employer/tickets/' . $ticket->id . '/close')->assertOk()->assertJsonPath('status', 'closed');
+        Mail::assertSent(EmployerTicketMail::class, fn (EmployerTicketMail $m) => $m->toEmployer && $m->event === 'ปิดเรื่องแล้ว');
         $this->api($h)->post('/api/portal/employer/tickets/' . $ticket->id . '/reply', ['body' => 'late'])->assertStatus(409)->assertJsonPath('message', 'ticket_closed');
         $this->assertSame(0, $this->api($h)->getJson('/api/portal/employer/tickets')->json('counts.active'));
 
@@ -574,6 +576,49 @@ class EmployerApiTest extends TestCase
         $this->actingAs($this->admin())->delete('/tickets/' . $ticket->id)->assertRedirect('/tickets');
         $this->assertSame(0, EmployerTicket::count());
         Storage::disk('r2')->assertMissing($path);
+    }
+
+    public function test_tickets_waiting_for_the_employer_close_by_themselves_after_24_hours()
+    {
+        $staff = User::create(['name' => 'Staff One', 'email' => 'staff@importer.test', 'password' => bcrypt('x'), 'type' => 'Admin', 'status' => 'enable']);
+        [$user, $token] = $this->employer();
+        $h = ['X-Employer-Token' => $token];
+        $mk = function (string $subject) use (&$h) {
+            return EmployerTicket::findOrFail($this->api($h)->post('/api/portal/employer/tickets', ['category' => 'other', 'subject' => $subject, 'body' => 'x'])->json('id'));
+        };
+        $waiting = $mk('รอนายจ้าง');
+        $resolved = $mk('แก้แล้ว');
+        $open = $mk('ยังเปิด');
+        $this->actingAs($staff)->post('/tickets/' . $waiting->id . '/reply', ['body' => 'ขอข้อมูลเพิ่ม', 'status' => 'waiting'])->assertRedirect();
+        $this->actingAs($staff)->post('/tickets/' . $resolved->id . '/reply', ['body' => 'แก้ให้แล้ว', 'status' => 'resolved'])->assertRedirect();
+        $this->actingAs($staff)->post('/tickets/' . $open->id . '/reply', ['body' => 'รับเรื่อง'])->assertRedirect(); // in_progress: never auto-closed
+        Mail::assertSent(EmployerTicketMail::class, fn (EmployerTicketMail $m) => $m->toEmployer && $m->ticket->id === $waiting->id && $m->event === 'เจ้าหน้าที่ตอบกลับ');
+
+        // 23 h later nothing happens; after 24 h the two waiting tickets close, the employer is mailed, the open one stays
+        Carbon::setTestNow('2026-12-01 09:00:00');
+        $this->artisan('tickets:auto-close')->expectsOutput('Closed 0 ticket(s) without an employer reply for 24 h.');
+        Carbon::setTestNow('2026-12-01 10:30:00');
+        $this->artisan('tickets:auto-close')->expectsOutput('Closed 2 ticket(s) without an employer reply for 24 h.');
+        $this->assertSame(['closed', 'closed', 'in_progress'], [$waiting->fresh()->status, $resolved->fresh()->status, $open->fresh()->status]);
+        $this->assertTrue($waiting->fresh()->employer_unread);
+        $last = \App\Models\company\EmployerTicketMessage::where('ticket_id', $waiting->id)->orderByDesc('id')->first();
+        $this->assertStringContainsString('ปิดเรื่องอัตโนมัติ', $last->body);
+        $this->assertSame(['status', 'ระบบ'], [$last->kind, $last->authorName()]);
+        Mail::assertSent(EmployerTicketMail::class, fn (EmployerTicketMail $m) => $m->toEmployer && $m->ticket->id === $waiting->id && str_starts_with($m->event, 'ปิดเรื่องอัตโนมัติ'));
+        $h = ['X-Employer-Token' => $this->api()->postJson('/api/portal/employer/login', ['email' => 'hr@saenglin.test', 'password' => 'secret123'])->json('token')]; // the 12 h session expired with the clock
+        $this->assertSame('ปิดเรื่องแล้ว', $this->api($h)->getJson('/api/portal/employer/tickets/' . $waiting->id)->assertOk()->json('ticket.status_label'));
+
+        // an employer reply before the deadline keeps the ticket alive (it reopens), and the inline safety net runs at most once per 10 min
+        $late = $mk('ตอบทัน');
+        $this->actingAs($staff)->post('/tickets/' . $late->id . '/reply', ['body' => 'ขอข้อมูล', 'status' => 'waiting'])->assertRedirect();
+        Carbon::setTestNow('2026-12-02 09:00:00');
+        $h = ['X-Employer-Token' => $this->api()->postJson('/api/portal/employer/login', ['email' => 'hr@saenglin.test', 'password' => 'secret123'])->json('token')];
+        $this->api($h)->post('/api/portal/employer/tickets/' . $late->id . '/reply', ['body' => 'นี่ครับ'])->assertOk()->assertJsonPath('status', 'open');
+        Carbon::setTestNow('2026-12-02 20:00:00');
+        $this->api($h)->getJson('/api/portal/employer/tickets')->assertOk(); // inline auto-close: nothing qualifies (status open)
+        $this->assertSame('open', $late->fresh()->status);
+        config(['services.tickets.auto_close_hours' => 0]);
+        $this->artisan('tickets:auto-close')->expectsOutput('Auto-close is off (TICKET_AUTO_CLOSE_HOURS=0).');
     }
 
     public function test_without_mail_the_admin_gets_the_link_to_pass_on()

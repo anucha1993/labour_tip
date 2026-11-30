@@ -129,6 +129,7 @@ class EmployerTickets
 
         EmployerAccessLog::record($user, 'ticket', $labourId, 'แจ้งเรื่อง ' . $ticket->number . ': ' . $ticket->subject, $ip);
         $this->notifyStaff($ticket, $ticket->getRelation('firstMessage'), 'นายจ้างแจ้งเรื่องใหม่');
+        $this->notifyEmployer($ticket, $ticket->getRelation('firstMessage'), 'รับเรื่องของคุณแล้ว');
 
         return $ticket;
     }
@@ -189,6 +190,7 @@ class EmployerTickets
             $this->addMessage($ticket, $user, null, 'status', 'นายจ้างปิดเรื่อง', []);
             $ticket->forceFill(['status' => 'closed', 'closed_at' => now(), 'last_message_at' => now(), 'employer_unread' => false])->save();
             EmployerAccessLog::record($user, 'ticket', $ticket->labour_id, 'ปิดเรื่อง ' . $ticket->number, $ip);
+            $this->notifyEmployer($ticket, null, 'ปิดเรื่องแล้ว');
         }
 
         return $ticket;
@@ -230,7 +232,7 @@ class EmployerTickets
             return $msg;
         });
         if (! $internal) {
-            $this->notifyEmployer($ticket, $msg, 'เจ้าหน้าที่ตอบกลับ');
+            $this->notifyEmployer($ticket, $msg, $ticket->status === 'closed' ? 'เจ้าหน้าที่ปิดเรื่อง' : 'เจ้าหน้าที่ตอบกลับ');
         }
 
         return $msg;
@@ -276,6 +278,62 @@ class EmployerTickets
         $ticket->messages()->delete();
         $ticket->labours()->detach();
         $ticket->delete();
+    }
+
+    // ------------------------------------------------------------------ auto-close
+
+    public static function autoCloseHours(): int
+    {
+        return max(0, (int) config('services.tickets.auto_close_hours', 24));
+    }
+
+    /** Tickets waiting for the employer (staff spoke last) for longer than the limit. */
+    public function autoCloseCandidates()
+    {
+        $hours = self::autoCloseHours();
+        if ($hours <= 0 || ! EmployerTicket::tableReady()) {
+            return collect();
+        }
+
+        return EmployerTicket::whereIn('status', ['waiting', 'resolved'])->where('last_reply_by', 'staff')
+            ->where('last_message_at', '<=', now()->subHours($hours))->orderBy('id')->get();
+    }
+
+    /** Close them (status message by "ระบบ", e-mail to the employer). Returns how many were closed. */
+    public function autoClose(): int
+    {
+        $hours = self::autoCloseHours();
+        $n = 0;
+        foreach ($this->autoCloseCandidates() as $ticket) {
+            try {
+                DB::transaction(function () use ($ticket, $hours) {
+                    EmployerTicketMessage::create(['ticket_id' => $ticket->id, 'kind' => 'status', 'body' => 'ปิดเรื่องอัตโนมัติ เนื่องจากไม่มีการตอบกลับจากนายจ้างภายใน ' . $hours . ' ชั่วโมง', 'created_at' => now()]);
+                    $ticket->forceFill(['status' => 'closed', 'closed_at' => now(), 'last_message_at' => now(), 'employer_unread' => true])->save();
+                });
+                $this->notifyEmployer($ticket, null, 'ปิดเรื่องอัตโนมัติ (ไม่มีการตอบกลับภายใน ' . $hours . ' ชั่วโมง)');
+                $n++;
+            } catch (\Throwable $e) {
+                logger()->warning('Ticket auto-close failed for ' . $ticket->number . ': ' . $e->getMessage());
+            }
+        }
+
+        return $n;
+    }
+
+    /** Safety net when the scheduler is not running: at most once per 10 minutes, from the ticket list pages. */
+    public function maybeAutoClose(): void
+    {
+        if (self::autoCloseHours() <= 0) {
+            return;
+        }
+        try {
+            if (! \Illuminate\Support\Facades\Cache::add('tickets.autoclose.ran', 1, 600)) {
+                return;
+            }
+            $this->autoClose();
+        } catch (\Throwable $e) {
+            logger()->warning('Ticket auto-close (inline) failed: ' . $e->getMessage());
+        }
     }
 
     /** Sidebar badge: tickets with a new employer message. */

@@ -420,6 +420,8 @@ class EmployerApiController extends Controller
             return response()->json(['message' => 'tickets_not_ready'], 503);
         }
 
+        $this->tickets->maybeAutoClose();
+
         return response()->json(['ok' => true] + $this->tickets->listFor($user, $request->query()));
     }
 

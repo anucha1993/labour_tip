@@ -16,6 +16,9 @@
         @endif
         <p style="font-size: 13px; color: #6b7280;">โดย {{ $message->authorName() }} · {{ $message->created_at->format('d/m/Y H:i') }}</p>
     @endif
+    @if ($toEmployer && in_array($ticket->status, ['waiting', 'resolved'], true) && \App\Services\Employer\EmployerTickets::autoCloseHours() > 0)
+        <p style="color: #b45309; font-size: 14px;">หากไม่มีการตอบกลับภายใน {{ \App\Services\Employer\EmployerTickets::autoCloseHours() }} ชั่วโมง ระบบจะปิดเรื่องนี้อัตโนมัติ (แจ้งเรื่องใหม่ได้ทุกเมื่อ)</p>
+    @endif
     <p><a href="{{ $url }}" style="display: inline-block; background: #0b6f65; color: #fff; padding: 10px 18px; border-radius: 8px; text-decoration: none;">เปิดเรื่องนี้</a></p>
     <p style="color: #6b7280; font-size: 13px;">The Importer 168 Co., Ltd. · อีเมลนี้ส่งอัตโนมัติ กรุณาตอบกลับในระบบแทนการตอบอีเมล</p>
 </body>

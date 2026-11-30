@@ -38,6 +38,7 @@ class EmployerTicketController extends Controller
         }
         $rows = collect();
         if ($ready) {
+            $this->tickets->maybeAutoClose();
             $base = EmployerTicket::query();
             $counts['all'] = (clone $base)->count();
             $counts['active'] = (clone $base)->whereIn('status', EmployerTicket::ACTIVE)->count();
