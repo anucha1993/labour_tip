@@ -20,6 +20,8 @@ Route::prefix('portal')->middleware('portal.key')->group(function () {
     // ---- employer portal (employer.importer168.com): accounts live in company_users, managed from the admin UI
     Route::prefix('employer')->group(function () {
         Route::post('/login', [EmployerApiController::class, 'login'])->middleware('throttle:employer-login')->name('api.employer.login');
+        Route::post('/login/verify', [EmployerApiController::class, 'verifyOtp'])->middleware('throttle:employer-login')->name('api.employer.verifyOtp');
+        Route::post('/login/resend', [EmployerApiController::class, 'resendOtp'])->middleware('throttle:employer-login')->name('api.employer.resendOtp');
         Route::post('/staff-login', [EmployerApiController::class, 'staffLogin'])->middleware('throttle:employer-login')->name('api.employer.staffLogin');
         Route::post('/password/set', [EmployerApiController::class, 'setPassword'])->middleware('throttle:20,1')->name('api.employer.setPassword');
         Route::post('/password/forgot', [EmployerApiController::class, 'forgot'])->middleware('throttle:employer-login')->name('api.employer.forgot');
@@ -29,7 +31,11 @@ Route::prefix('portal')->middleware('portal.key')->group(function () {
             Route::get('/me', [EmployerApiController::class, 'me'])->name('api.employer.me');
             Route::get('/companies', [EmployerApiController::class, 'companies'])->name('api.employer.companies');
             Route::post('/company', [EmployerApiController::class, 'selectCompany'])->name('api.employer.selectCompany');
+            Route::patch('/me', [EmployerApiController::class, 'updateMe'])->name('api.employer.updateMe');
+            Route::patch('/me/two-factor', [EmployerApiController::class, 'twoFactor'])->name('api.employer.twoFactor');
             Route::patch('/me/password', [EmployerApiController::class, 'changePassword'])->name('api.employer.changePassword');
+            Route::get('/reports', [EmployerApiController::class, 'reportCatalog'])->name('api.employer.reports');
+            Route::post('/reports', [EmployerApiController::class, 'report'])->middleware('throttle:20,1')->name('api.employer.report');
             Route::get('/dashboard', [EmployerApiController::class, 'dashboard'])->name('api.employer.dashboard');
             Route::get('/workers', [EmployerApiController::class, 'workers'])->name('api.employer.workers');
             Route::get('/workers/{id}', [EmployerApiController::class, 'worker'])->whereNumber('id')->name('api.employer.worker');

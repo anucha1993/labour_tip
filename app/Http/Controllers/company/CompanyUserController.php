@@ -91,9 +91,11 @@ class CompanyUserController extends Controller
             'name' => ['required', 'string', 'max:150'],
             'role' => ['required', Rule::in(array_keys(CompanyUser::ROLES))],
             'status' => ['required', Rule::in(['enable', 'disable'])],
+            'two_factor_required' => ['nullable', 'boolean'],
         ]);
         $companyUser->name = $data['name'];
         $companyUser->role = $data['role'];
+        $companyUser->two_factor_required = (bool) ($data['two_factor_required'] ?? false);
         $companyUser->save();
         $this->accounts->setStatus($companyUser, $data['status']);
 

@@ -14,6 +14,8 @@ class EmployerAuthException extends RuntimeException
         'account_locked' => 423,
         'not_allowed' => 403,
         'company_not_selected' => 409,
+        'otp_invalid' => 422,
+        'otp_expired' => 410,
     ];
 
     public function status(): int

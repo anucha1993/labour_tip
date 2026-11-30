@@ -41,12 +41,13 @@
                                 <td>
                                     <x-status-badge :value="$u->status" type="enable" />
                                     @if (! $u->hasPassword())<span class="badge-soft badge-soft-warning" title="ยังไม่ได้ตั้งรหัสผ่านจากลิงก์เชิญ">รอตั้งรหัส</span>@endif
+                                    @if ($u->two_factor_required || $u->two_factor)<span class="badge-soft badge-soft-info" title="{{ $u->two_factor_required ? 'บังคับโดย Admin' : 'ผู้ใช้เปิดเอง' }}">OTP</span>@endif
                                     @if ($u->isLocked())<span class="badge-soft badge-soft-danger" title="ใส่รหัสผิดเกิน {{ \App\Services\Employer\EmployerAccounts::MAX_FAILED }} ครั้ง">ล็อกชั่วคราว</span>@endif
                                 </td>
                                 <td class="d-none d-md-table-cell text-2">{{ $u->last_login_at ? fmt_datetime($u->last_login_at) : '-' }}<div class="sub">{{ $u->last_login_ip }}</div></td>
                                 <td class="td-actions">
                                     <form method="POST" action="{{ route('company.users.resend', $u->id) }}" class="d-inline">@csrf<button type="submit" class="btn btn-soft btn-sm" title="{{ $u->hasPassword() ? 'ส่งลิงก์ตั้งรหัสผ่านใหม่' : 'ส่งอีเมลเชิญอีกครั้ง' }}"><i class="mdi {{ $u->hasPassword() ? 'mdi-lock-open' : 'mdi-email' }}"></i></button></form>
-                                    <button type="button" class="btn btn-soft btn-sm" title="แก้ไข" data-edit-cu data-id="{{ $u->id }}" data-name="{{ $u->name }}" data-role="{{ $u->role }}" data-status="{{ $u->status }}" data-email="{{ $u->email }}" data-action="{{ route('company.users.update', $u->id) }}"><i class="mdi mdi-pencil"></i></button>
+                                    <button type="button" class="btn btn-soft btn-sm" title="แก้ไข" data-edit-cu data-id="{{ $u->id }}" data-name="{{ $u->name }}" data-role="{{ $u->role }}" data-status="{{ $u->status }}" data-tfa="{{ $u->two_factor_required ? 1 : 0 }}" data-email="{{ $u->email }}" data-action="{{ route('company.users.update', $u->id) }}"><i class="mdi mdi-pencil"></i></button>
                                     <x-delete-form :action="route('company.users.destroy', $u->id)" confirm="ลบบัญชี {{ $u->email }}? ผู้ใช้จะเข้าระบบนายจ้างไม่ได้อีก" title="ยืนยันการลบบัญชี" />
                                 </td>
                             </tr>
@@ -110,6 +111,11 @@
                         </div>
                         <div class="form-text">ปิดใช้งาน = เข้าระบบไม่ได้ทันที และถูกออกจากระบบทุกเครื่อง</div>
                     </div>
+                    <div class="form-check form-switch mt-3">
+                        <input type="hidden" name="two_factor_required" value="0">
+                        <input class="form-check-input" type="checkbox" name="two_factor_required" value="1" id="cu_tfa">
+                        <label class="form-check-label" for="cu_tfa">บังคับยืนยันตัวตน 2 ขั้น (รหัส OTP ทางอีเมลทุกครั้งที่เข้าสู่ระบบ)</label>
+                    </div>
                 </div>
                 <div class="modal-footer"><button type="button" class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button><button type="submit" class="btn btn-primary"><i class="mdi mdi-content-save"></i> บันทึก</button></div>
             </form>
@@ -126,6 +132,7 @@ document.querySelectorAll('[data-edit-cu]').forEach(function (btn) {
         document.getElementById('cu_name').value = btn.dataset.name;
         document.getElementById('cu_role').value = btn.dataset.role;
         document.getElementById(btn.dataset.status === 'disable' ? 'cu_disable' : 'cu_enable').checked = true;
+        document.getElementById('cu_tfa').checked = btn.dataset.tfa === '1';
         new bootstrap.Modal(document.getElementById('cuEditModal')).show();
     });
 });

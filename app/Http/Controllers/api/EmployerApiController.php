@@ -8,6 +8,7 @@ use App\Models\company\EmployerAccessLog;
 use App\Services\Employer\EmployerAccounts;
 use App\Services\Employer\EmployerAuthException;
 use App\Services\Employer\EmployerData;
+use App\Services\Employer\EmployerReports;
 use Illuminate\Http\Request;
 
 /**
@@ -17,7 +18,7 @@ use Illuminate\Http\Request;
  */
 class EmployerApiController extends Controller
 {
-    public function __construct(private EmployerAccounts $accounts, private EmployerData $data)
+    public function __construct(private EmployerAccounts $accounts, private EmployerData $data, private EmployerReports $reports)
     {
     }
 
@@ -34,13 +35,43 @@ class EmployerApiController extends Controller
             return response()->json(['message' => $e->getMessage()], $e->status());
         }
 
-        return response()->json([
+        if (! empty($r['two_factor'])) {
+            return response()->json(['ok' => true, 'two_factor' => true, 'challenge' => $r['challenge'], 'expires_at' => $r['expires_at']->toIso8601String(), 'email_hint' => $r['email_hint']]);
+        }
+
+        return response()->json($this->loginPayload($r));
+    }
+
+    /** POST /api/portal/employer/login/verify {challenge, code} */
+    public function verifyOtp(Request $request)
+    {
+        $in = $request->validate(['challenge' => ['required', 'string', 'max:100'], 'code' => ['required', 'string', 'max:10']]);
+        try {
+            $r = $this->accounts->verifyOtp($in['challenge'], $in['code'], $this->ip($request), $request->header('X-Client-Agent') ?: $request->userAgent());
+        } catch (EmployerAuthException $e) {
+            return response()->json(['message' => $e->getMessage()], $e->status());
+        }
+
+        return response()->json($this->loginPayload($r));
+    }
+
+    /** POST /api/portal/employer/login/resend {challenge} */
+    public function resendOtp(Request $request)
+    {
+        $in = $request->validate(['challenge' => ['required', 'string', 'max:100']]);
+
+        return response()->json(['ok' => $this->accounts->resendOtp($in['challenge'])]);
+    }
+
+    private function loginPayload(array $r): array
+    {
+        return [
             'ok' => true,
             'token' => $r['token'],
             'expires_at' => $r['expires_at']->toIso8601String(),
             'user' => $r['user']->toPortal(),
             'company' => $this->data->company($r['user']),
-        ]);
+        ];
     }
 
     /** POST /api/portal/employer/staff-login {email, password} — admin users (MasterAdmin / company.portal_view) */
@@ -123,6 +154,63 @@ class EmployerApiController extends Controller
         return response()->json(['ok' => true, 'user' => $user->toPortal(), 'company' => $this->data->company($user) ?: null]);
     }
 
+    /** PATCH /api/portal/employer/me {name} */
+    public function updateMe(Request $request)
+    {
+        $user = $this->employer($request);
+        if ($user->isStaff()) {
+            return response()->json(['message' => 'not_allowed'], 403);
+        }
+        $in = $request->validate(['name' => ['required', 'string', 'max:150'], 'locale' => ['nullable', 'in:th,en']]);
+        $user->name = trim($in['name']);
+        if (! empty($in['locale'])) {
+            $user->locale = $in['locale'];
+        }
+        $user->save();
+        EmployerAccessLog::record($user, 'profile', null, 'ชื่อ: ' . $user->name, $this->ip($request));
+
+        return response()->json(['ok' => true, 'user' => $user->toPortal()]);
+    }
+
+    /** PATCH /api/portal/employer/me/two-factor {enabled, current_password} */
+    public function twoFactor(Request $request)
+    {
+        $user = $this->employer($request);
+        if ($user->isStaff()) {
+            return response()->json(['message' => 'not_allowed'], 403);
+        }
+        $in = $request->validate(['enabled' => ['required', 'boolean'], 'current_password' => ['required', 'string']]);
+        if (! $in['enabled'] && $user->two_factor_required) {
+            return response()->json(['message' => 'two_factor_required'], 422);
+        }
+        if (! $this->accounts->setTwoFactor($user, (bool) $in['enabled'], $in['current_password'])) {
+            return response()->json(['message' => 'current_password_wrong'], 422);
+        }
+
+        return response()->json(['ok' => true, 'user' => $user->fresh()->toPortal()]);
+    }
+
+    /** GET /api/portal/employer/reports — catalogue */
+    public function reportCatalog()
+    {
+        return response()->json(['ok' => true] + $this->reports->catalog());
+    }
+
+    /** POST /api/portal/employer/reports {type, format, status?, doc?, within?} */
+    public function report(Request $request)
+    {
+        $user = $this->scoped($request);
+        $in = $request->validate([
+            'type' => ['required', 'string', \Illuminate\Validation\Rule::in(array_keys(EmployerReports::TYPES))],
+            'format' => ['required', 'string', \Illuminate\Validation\Rule::in(array_keys(EmployerReports::FORMATS))],
+            'status' => ['nullable', 'string'], 'doc' => ['nullable', 'string'], 'within' => ['nullable', 'integer', 'min:1', 'max:365'],
+        ]);
+        $out = $this->reports->make($user, $in['type'], $in['format'], $in);
+        EmployerAccessLog::record($user, 'report', null, $out['title'] . ' (' . strtoupper($in['format']) . ', ' . $out['rows'] . ' แถว)', $this->ip($request));
+
+        return response()->json(['ok' => true] + $out);
+    }
+
     /** PATCH /api/portal/employer/me/password {current_password, password} */
     public function changePassword(Request $request)
     {
@@ -180,6 +268,17 @@ class EmployerApiController extends Controller
         EmployerAccessLog::record($user, 'download', $id, $link['name'] . ' – ' . $link['file_name'], $this->ip($request));
 
         return response()->json(['ok' => true] + $link);
+    }
+
+    /** GET /portal-report/{file} (temporary signed URL): the Excel / PDF built by report(). */
+    public function downloadReport(Request $request, string $file)
+    {
+        abort_unless(preg_match('/^[a-z]+_[0-9_]+_[a-z0-9]+\.(xlsx|pdf)$/', $file), 404);
+        $path = EmployerReports::DIR . '/' . $file;
+        abort_unless(\Illuminate\Support\Facades\Storage::disk('local')->exists($path), 404, 'ไฟล์รายงานหมดอายุแล้ว กรุณาสั่งออกรายงานใหม่');
+        $name = preg_replace('/[^A-Za-z0-9_.\-]+/', '_', (string) $request->query('name', $file)) ?: $file;
+
+        return \Illuminate\Support\Facades\Storage::disk('local')->download($path, $name);
     }
 
     private function employer(Request $request): CompanyUser

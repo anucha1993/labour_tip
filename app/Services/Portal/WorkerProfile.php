@@ -222,6 +222,7 @@ class WorkerProfile
             'type_en' => trim((string) $c->company_type_en),
             'phone' => (string) $c->company_phone,
             'contact' => (string) $c->company_contact,
+            'contact_sale' => (string) $c->company_contact_sale,
             'address' => [
                 'line' => (string) $c->company_address,
                 'line_en' => trim((string) $c->company_address_en),

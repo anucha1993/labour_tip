@@ -45,6 +45,8 @@ Auth::routes(['register' => false, 'verify' => false]);
 
 // Worker portal downloads: temporary signed URLs issued by the portal API (no login, valid 15 minutes).
 Route::get('/portal-file/{labourModel}/{key}', [PortalController::class, 'file'])->middleware('signed')->name('portal.file');
+// Employer portal reports: signed URLs issued by /api/portal/employer/reports (15 minutes).
+Route::get('/portal-report/{file}', [\App\Http\Controllers\api\EmployerApiController::class, 'downloadReport'])->middleware('signed')->name('portal.report');
 
 // Shared document folders (no login; the token is the key). Rate-limited per IP.
 Route::prefix('share')->middleware('throttle:120,1')->group(function () {

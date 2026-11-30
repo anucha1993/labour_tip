@@ -3,6 +3,7 @@
 namespace App\Services\Employer;
 
 use App\Mail\EmployerLink;
+use App\Mail\EmployerOtp;
 use App\Models\company\CompanyModel;
 use App\Models\company\CompanyUser;
 use App\Models\company\CompanyUserLink;
@@ -26,6 +27,8 @@ class EmployerAccounts
     public const RESET_HOURS = 2;
     public const MAX_FAILED = 5;
     public const LOCK_MINUTES = 15;
+    public const OTP_MINUTES = 10;
+    public const OTP_MAX_ATTEMPTS = 5;
 
     /** Hours a portal session token lives (config services.employer.token_hours). */
     public static function tokenHours(): int
@@ -144,6 +147,111 @@ class EmployerAccounts
 
         $user->failed_logins = 0;
         $user->locked_until = null;
+        $user->save();
+
+        if ($user->needsTwoFactor()) {
+            return ['two_factor' => true, 'user' => $user] + $this->issueOtp($user);
+        }
+
+        return $this->issueToken($user, $ip, $userAgent);
+    }
+
+    /** Second step: the e-mailed code. Returns the same shape as a normal login, or throws otp_invalid | otp_expired | account_locked. */
+    public function verifyOtp(string $challenge, string $code, ?string $ip, ?string $userAgent): array
+    {
+        $link = CompanyUserLink::where('purpose', CompanyUserLink::OTP)->where('token', EmployerToken::hash($challenge))->first();
+        if (! $link || $link->used_at !== null || ! $link->user || ! $link->user->isEnabled()) {
+            throw new EmployerAuthException('otp_expired');
+        }
+        if ($link->expires_at->isPast()) {
+            $link->delete();
+            throw new EmployerAuthException('otp_expired');
+        }
+        $code = preg_replace('/\D+/', '', $code);
+        if ($code === '' || ! hash_equals((string) $link->code, EmployerToken::hash($code))) {
+            $link->attempts = (int) $link->attempts + 1;
+            if ($link->attempts >= self::OTP_MAX_ATTEMPTS) {
+                $link->delete();
+                throw new EmployerAuthException('otp_expired');
+            }
+            $link->save();
+            throw new EmployerAuthException('otp_invalid');
+        }
+        $link->used_at = now();
+        $link->save();
+
+        return $this->issueToken($link->user, $ip, $userAgent);
+    }
+
+    /** Send a fresh code for an open challenge (same challenge id). */
+    public function resendOtp(string $challenge): bool
+    {
+        $link = CompanyUserLink::where('purpose', CompanyUserLink::OTP)->where('token', EmployerToken::hash($challenge))->whereNull('used_at')->first();
+        if (! $link || ! $link->user || $link->created_at && $link->created_at->gt(now()->subSeconds(45))) {
+            return false; // unknown, or asked again within 45 s
+        }
+        $code = (string) random_int(100000, 999999);
+        $link->code = EmployerToken::hash($code);
+        $link->attempts = 0;
+        $link->expires_at = now()->addMinutes(self::OTP_MINUTES);
+        $link->created_at = now();
+        $link->save();
+        $this->mailOtp($link->user, $code);
+
+        return true;
+    }
+
+    /** Employer switches 2-step login on / off (admin-forced stays on). */
+    public function setTwoFactor(CompanyUser $user, bool $on, string $password): bool
+    {
+        if (! $user->hasPassword() || ! Hash::check($password, $user->password)) {
+            return false;
+        }
+        $user->two_factor = $on;
+        $user->save();
+        EmployerAccessLog::record($user, 'two_factor', null, $on ? 'เปิดยืนยัน 2 ขั้น' : 'ปิดยืนยัน 2 ขั้น');
+
+        return true;
+    }
+
+    private function issueOtp(CompanyUser $user): array
+    {
+        $user->links()->where('purpose', CompanyUserLink::OTP)->delete();
+        $challenge = Str::random(48);
+        $code = (string) random_int(100000, 999999);
+        $expires = now()->addMinutes(self::OTP_MINUTES);
+        CompanyUserLink::create([
+            'company_user_id' => $user->id,
+            'purpose' => CompanyUserLink::OTP,
+            'token' => EmployerToken::hash($challenge),
+            'code' => EmployerToken::hash($code),
+            'attempts' => 0,
+            'expires_at' => $expires,
+            'created_at' => now(),
+        ]);
+        $this->mailOtp($user, $code);
+
+        return ['challenge' => $challenge, 'expires_at' => $expires, 'email_hint' => self::maskEmail($user->email)];
+    }
+
+    private function mailOtp(CompanyUser $user, string $code): void
+    {
+        if (self::mailReady()) {
+            Mail::to($user->email)->send(new EmployerOtp($user, $code, self::OTP_MINUTES));
+        } else {
+            \Illuminate\Support\Facades\Log::warning('Employer OTP (mail not configured)', ['email' => $user->email, 'code' => $code]);
+        }
+    }
+
+    public static function maskEmail(string $email): string
+    {
+        [$u, $d] = array_pad(explode('@', $email, 2), 2, '');
+
+        return mb_substr($u, 0, 2) . str_repeat('*', max(1, mb_strlen($u) - 2)) . '@' . $d;
+    }
+
+    private function issueToken(CompanyUser $user, ?string $ip, ?string $userAgent): array
+    {
         $user->last_login_at = now();
         $user->last_login_ip = $ip;
         $user->save();

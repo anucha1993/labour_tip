@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Mail\EmployerLink;
+use App\Mail\EmployerOtp;
 use App\Models\company\CompanyUser;
 use App\Models\company\CompanyUserLink;
 use App\Models\company\EmployerAccessLog;
@@ -73,7 +74,9 @@ class EmployerApiTest extends TestCase
         });
         Artisan::call('migrate', ['--path' => 'database/migrations/2026_11_30_000001_create_company_users_tables.php', '--force' => true]);
         Artisan::call('migrate', ['--path' => 'database/migrations/2026_11_30_000002_add_staff_to_employer_tables.php', '--force' => true]);
+        Artisan::call('migrate', ['--path' => 'database/migrations/2026_11_30_000003_add_two_factor_to_company_users.php', '--force' => true]);
         CompanyUser::forgetTableReady();
+        Storage::fake('local');
         Storage::fake('public');
         config(['filesystems.labour_documents_disk' => 'public']);
 
@@ -331,6 +334,84 @@ class EmployerApiTest extends TestCase
         DB::table('role_permissions')->insert(['role_key' => 'Member', 'permission' => 'company.portal_view']);
         Permissions::forget();
         $this->api()->postJson('/api/portal/employer/staff-login', ['email' => 'member@test.local', 'password' => 'MemberPass1'])->assertOk()->assertJsonPath('user.is_staff', true);
+    }
+
+    public function test_two_step_login_with_an_e_mailed_code()
+    {
+        [$user, $token] = $this->employer();
+        $h = ['X-Employer-Token' => $token];
+
+        // switch on (needs the password); the next login answers with a challenge, not a token
+        $this->api($h)->patchJson('/api/portal/employer/me/two-factor', ['enabled' => true, 'current_password' => 'wrong'])->assertStatus(422);
+        $this->api($h)->patchJson('/api/portal/employer/me/two-factor', ['enabled' => true, 'current_password' => 'secret123'])->assertOk()->assertJsonPath('user.two_factor', true);
+        $res = $this->api()->postJson('/api/portal/employer/login', ['email' => $user->email, 'password' => 'secret123'])->assertOk();
+        $res->assertJsonPath('two_factor', true)->assertJsonMissing(['token'])->assertJsonPath('email_hint', 'hr*@saenglin.test');
+        $challenge = $res->json('challenge');
+        $code = null;
+        Mail::assertSent(EmployerOtp::class, function (EmployerOtp $m) use (&$code, $user) { $code = $m->code; return $m->hasTo($user->email); });
+        $this->assertMatchesRegularExpression('/^\d{6}$/', $code);
+
+        // wrong code, resend too soon, then the right code -> token; the challenge is single-use
+        $this->api()->postJson('/api/portal/employer/login/verify', ['challenge' => $challenge, 'code' => '000000'])->assertStatus(422)->assertJsonPath('message', 'otp_invalid');
+        $this->api()->postJson('/api/portal/employer/login/resend', ['challenge' => $challenge])->assertOk()->assertJsonPath('ok', false);
+        $this->api()->postJson('/api/portal/employer/login/verify', ['challenge' => 'nope', 'code' => $code])->assertStatus(410);
+        $ok = $this->api()->postJson('/api/portal/employer/login/verify', ['challenge' => $challenge, 'code' => $code])->assertOk();
+        $this->assertNotEmpty($ok->json('token'));
+        $this->api(['X-Employer-Token' => $ok->json('token')])->getJson('/api/portal/employer/me')->assertOk()->assertJsonPath('user.two_factor', true);
+        $this->api()->postJson('/api/portal/employer/login/verify', ['challenge' => $challenge, 'code' => $code])->assertStatus(410);
+
+        // 5 wrong guesses burn the challenge; an expired challenge is gone too
+        $challenge = $this->api()->postJson('/api/portal/employer/login', ['email' => $user->email, 'password' => 'secret123'])->json('challenge');
+        for ($i = 0; $i < 4; $i++) {
+            $this->api()->postJson('/api/portal/employer/login/verify', ['challenge' => $challenge, 'code' => '111111'])->assertStatus(422);
+        }
+        $this->api()->postJson('/api/portal/employer/login/verify', ['challenge' => $challenge, 'code' => '111111'])->assertStatus(410);
+        $challenge = $this->api()->postJson('/api/portal/employer/login', ['email' => $user->email, 'password' => 'secret123'])->json('challenge');
+        Carbon::setTestNow(now()->addMinutes(11));
+        $this->api()->postJson('/api/portal/employer/login/verify', ['challenge' => $challenge, 'code' => '123456'])->assertStatus(410);
+        Carbon::setTestNow(now()->subMinutes(11));
+
+        // the admin forces it: the employer can no longer switch it off; the admin page shows the OTP badge
+        $this->actingAs($this->admin())->patch('/company/portal-users/' . $user->id, ['name' => 'HR One', 'role' => 'staff', 'status' => 'enable', 'two_factor_required' => 1])->assertRedirect();
+        $this->api($h)->patchJson('/api/portal/employer/me/two-factor', ['enabled' => false, 'current_password' => 'secret123'])->assertStatus(422)->assertJsonPath('message', 'two_factor_required');
+        $this->flushHeaders()->actingAs($this->admin())->get('/company/1/portal-users')->assertOk()->assertSee('>OTP<', false);
+
+        // profile: name can be changed, e-mail cannot
+        $this->api($h)->patchJson('/api/portal/employer/me', ['name' => 'HR Renamed'])->assertOk()->assertJsonPath('user.name', 'HR Renamed');
+        $this->assertSame('HR Renamed', $user->fresh()->name);
+    }
+
+    public function test_reports_are_built_for_the_employers_company_only_and_served_through_signed_links()
+    {
+        [$user, $token] = $this->employer();
+        $h = ['X-Employer-Token' => $token];
+
+        $cat = $this->api($h)->getJson('/api/portal/employer/reports')->assertOk()->json();
+        $this->assertSame(['workers', 'expiring', 'expired', 'ninety', 'monthly'], array_column($cat['types'], 'type'));
+
+        // Excel of every worker of company 1 (3 rows: 2 working + 1 resigned), nothing from company 2
+        $r = $this->api($h)->postJson('/api/portal/employer/reports', ['type' => 'workers', 'format' => 'xlsx', 'status' => 'all'])->assertOk()->json();
+        $this->assertSame(3, $r['rows']);
+        $this->assertStringContainsString('แสงลินฟู้ดส์', $r['title']);
+        $this->assertStringStartsWith('http://admin.test/portal-report/workers_', $r['url']);
+        $dl = $this->get($r['url'])->assertOk();
+        $this->assertStringContainsString('attachment', (string) $dl->headers->get('content-disposition'));
+        $this->assertSame(1, count(Storage::disk('local')->files('employer-reports')));
+        $this->get(str_replace('signature=', 'signature=x', $r['url']))->assertForbidden();
+
+        // PDF of expiring documents (MYO: visa in 90 d, ninety in 15 d) -> 1 row, real PDF bytes
+        $r = $this->api($h)->postJson('/api/portal/employer/reports', ['type' => 'expiring', 'format' => 'pdf', 'doc' => 'all'])->assertOk()->json();
+        $this->assertSame(1, $r['rows']);
+        $file = basename(parse_url($r['url'], PHP_URL_PATH));
+        $this->assertStringStartsWith('%PDF', Storage::disk('local')->get('employer-reports/' . $file));
+
+        // expired passport (MYO) and the monthly summary (12 months + total row)
+        $this->assertSame(1, $this->api($h)->postJson('/api/portal/employer/reports', ['type' => 'expired', 'format' => 'xlsx', 'doc' => 'passport'])->assertOk()->json('rows'));
+        $this->assertSame(13, $this->api($h)->postJson('/api/portal/employer/reports', ['type' => 'monthly', 'format' => 'xlsx'])->assertOk()->json('rows'));
+        $this->api($h)->postJson('/api/portal/employer/reports', ['type' => 'nope', 'format' => 'xlsx'])->assertStatus(422);
+
+        // every report is in the trail
+        $this->assertSame(4, EmployerAccessLog::where('company_user_id', $user->id)->where('action', 'report')->count());
     }
 
     public function test_without_mail_the_admin_gets_the_link_to_pass_on()

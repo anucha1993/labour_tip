@@ -15,11 +15,13 @@ class CompanyUser extends Model
 
     protected $table = 'company_users';
 
-    protected $fillable = ['company_id', 'name', 'email', 'password', 'role', 'status', 'locale', 'invited_by'];
+    protected $fillable = ['company_id', 'name', 'email', 'password', 'role', 'status', 'locale', 'invited_by', 'two_factor', 'two_factor_required'];
 
     protected $hidden = ['password'];
 
     protected $casts = [
+        'two_factor' => 'boolean',
+        'two_factor_required' => 'boolean',
         'locked_until' => 'datetime',
         'last_login_at' => 'datetime',
         'password_set_at' => 'datetime',
@@ -97,6 +99,12 @@ class CompanyUser extends Model
         return $this->status === 'enable';
     }
 
+    /** 2-step login (e-mail OTP) is on when the employer chose it or the admin forces it. */
+    public function needsTwoFactor(): bool
+    {
+        return ! $this->isStaff() && ((bool) $this->two_factor || (bool) $this->two_factor_required);
+    }
+
     public function hasPassword(): bool
     {
         return ! empty($this->password);
@@ -126,6 +134,8 @@ class CompanyUser extends Model
             'role' => $this->role,
             'role_label' => $this->roleLabel(),
             'is_staff' => $this->isStaff(),
+            'two_factor' => (bool) $this->two_factor,
+            'two_factor_required' => (bool) $this->two_factor_required,
             'locale' => $this->locale ?: 'th',
             'last_login_at' => optional($this->last_login_at)->toIso8601String(),
         ];
