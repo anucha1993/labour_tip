@@ -47,7 +47,7 @@ class EmployerApiController extends Controller
     public function staffLogin(Request $request)
     {
         $in = $request->validate(['email' => ['required', 'email', 'max:190'], 'password' => ['required', 'string', 'max:200']]);
-        if (! CompanyUser::tableReady()) {
+        if (! CompanyUser::tableReady() || ! \Illuminate\Support\Facades\Schema::hasColumn('employer_tokens', 'user_id')) {
             return response()->json(['message' => 'employer_portal_not_ready'], 503);
         }
         try {
