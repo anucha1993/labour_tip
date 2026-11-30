@@ -78,6 +78,11 @@ class Permissions
             'ai_logs' => ['label' => 'ประวัติการใช้ AI', 'icon' => 'mdi-comment-text-outline', 'items' => [
                 'ai.logs' => ['ดู', 'ดูประวัติการใช้ AI ของทุกคน และให้คะแนนคำตอบของคนอื่น'],
             ]],
+            'tickets' => ['label' => 'เรื่องแจ้งจากนายจ้าง', 'icon' => 'mdi-ticket', 'items' => [
+                'tickets.view' => ['ดู', 'ดูเรื่องที่นายจ้างแจ้งจากระบบนายจ้าง และเปิดไฟล์แนบ'],
+                'tickets.reply' => ['ตอบ / จัดการ', 'ตอบกลับนายจ้าง บันทึกภายใน เปลี่ยนสถานะ มอบหมายผู้รับผิดชอบ'],
+                'tickets.delete' => ['ลบ', 'ลบเรื่องพร้อมไฟล์แนบ'],
+            ]],
             'settings' => ['label' => 'ตั้งค่าวันแจ้งเตือน', 'icon' => 'mdi-bell-ring', 'items' => [
                 'admin.settings' => ['ตั้งค่า', 'ตั้งค่าจำนวนวันแจ้งเตือนเอกสารใกล้หมดอายุ'],
             ]],
@@ -131,13 +136,13 @@ class Permissions
     /** What each built-in role could do before permissions became editable. */
     public static function defaults(string $role): array
     {
-        $member = ['labour.view', 'company.view', 'agency.view', 'report.view', 'documents.view', 'documents.download', 'ai.chat'];
+        $member = ['labour.view', 'company.view', 'agency.view', 'report.view', 'documents.view', 'documents.download', 'ai.chat', 'tickets.view'];
         $admin = array_merge($member, [
             'labour.create', 'labour.edit', 'labour.import',
             'company.create', 'company.edit',
             'agency.create', 'agency.edit',
             'documents.upload', 'documents.rename', 'documents.share',
-            'admin.settings', 'analytics.view', 'company.portal_users',
+            'admin.settings', 'analytics.view', 'company.portal_users', 'tickets.reply',
         ]);
 
         return match ($role) {

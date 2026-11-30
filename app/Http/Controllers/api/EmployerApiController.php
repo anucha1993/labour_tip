@@ -9,6 +9,10 @@ use App\Services\Employer\EmployerAccounts;
 use App\Services\Employer\EmployerAuthException;
 use App\Services\Employer\EmployerData;
 use App\Services\Employer\EmployerReports;
+use App\Services\Employer\EmployerTickets;
+use App\Models\company\EmployerTicket;
+use App\Models\company\EmployerTicketFile;
+use Illuminate\Validation\Rule;
 use Illuminate\Http\Request;
 
 /**
@@ -18,7 +22,7 @@ use Illuminate\Http\Request;
  */
 class EmployerApiController extends Controller
 {
-    public function __construct(private EmployerAccounts $accounts, private EmployerData $data, private EmployerReports $reports)
+    public function __construct(private EmployerAccounts $accounts, private EmployerData $data, private EmployerReports $reports, private EmployerTickets $tickets)
     {
     }
 
@@ -404,6 +408,101 @@ class EmployerApiController extends Controller
         $name = preg_replace('/[^A-Za-z0-9_.\-]+/', '_', (string) $request->query('name', $file)) ?: $file;
 
         return \Illuminate\Support\Facades\Storage::disk('local')->download($path, $name);
+    }
+
+    // ------------------------------------------------------------------ tickets
+
+    /** GET /api/portal/employer/tickets?status=&category=&q=&page= */
+    public function tickets(Request $request)
+    {
+        $user = $this->scoped($request);
+        if (! EmployerTicket::tableReady()) {
+            return response()->json(['message' => 'tickets_not_ready'], 503);
+        }
+
+        return response()->json(['ok' => true] + $this->tickets->listFor($user, $request->query()));
+    }
+
+    /** GET /api/portal/employer/tickets/meta — categories, priorities, workers for the new-ticket form */
+    public function ticketMeta(Request $request)
+    {
+        return response()->json(['ok' => true] + $this->tickets->meta($this->scoped($request)));
+    }
+
+    /** POST /api/portal/employer/tickets (multipart) {category, priority, subject, body, labour_id?, files[]} */
+    public function createTicket(Request $request)
+    {
+        $user = $this->scoped($request);
+        if (! EmployerTicket::tableReady()) {
+            return response()->json(['message' => 'tickets_not_ready'], 503);
+        }
+        $in = $request->validate([
+            'category' => ['required', Rule::in(array_keys(EmployerTicket::CATEGORIES))],
+            'priority' => ['nullable', Rule::in(array_keys(EmployerTicket::PRIORITIES))],
+            'subject' => ['required', 'string', 'max:190'],
+            'body' => ['required', 'string', 'max:5000'],
+            'labour_id' => ['nullable', 'integer'],
+            'files' => ['nullable', 'array', 'max:' . EmployerTicketFile::MAX_FILES],
+            'files.*' => ['file', 'max:' . EmployerTicketFile::MAX_KB, 'mimes:' . implode(',', EmployerTicketFile::MIMES)],
+        ]);
+        try {
+            $ticket = $this->tickets->create($user, $in, $request->file('files', []), $this->ip($request));
+        } catch (EmployerAuthException $e) {
+            return response()->json(['message' => $e->getMessage()], $e->status());
+        }
+
+        return response()->json(['ok' => true, 'id' => $ticket->id, 'number' => $ticket->number], 201);
+    }
+
+    /** GET /api/portal/employer/tickets/{id} */
+    public function ticket(Request $request, int $id)
+    {
+        $t = $this->tickets->show($this->scoped($request), $id);
+        if (! $t) {
+            return response()->json(['message' => 'ticket_not_found'], 404);
+        }
+
+        return response()->json(['ok' => true, 'ticket' => $t]);
+    }
+
+    /** POST /api/portal/employer/tickets/{id}/reply (multipart) {body, files[]} */
+    public function replyTicket(Request $request, int $id)
+    {
+        $user = $this->scoped($request);
+        $in = $request->validate([
+            'body' => ['required', 'string', 'max:5000'],
+            'files' => ['nullable', 'array', 'max:' . EmployerTicketFile::MAX_FILES],
+            'files.*' => ['file', 'max:' . EmployerTicketFile::MAX_KB, 'mimes:' . implode(',', EmployerTicketFile::MIMES)],
+        ]);
+        try {
+            $ticket = $this->tickets->reply($user, $id, $in['body'], $request->file('files', []), $this->ip($request));
+        } catch (EmployerAuthException $e) {
+            return response()->json(['message' => $e->getMessage()], $e->status());
+        }
+        if (! $ticket) {
+            return response()->json(['message' => 'ticket_not_found'], 404);
+        }
+
+        return response()->json(['ok' => true, 'status' => $ticket->status]);
+    }
+
+    /** POST /api/portal/employer/tickets/{id}/close */
+    public function closeTicket(Request $request, int $id)
+    {
+        $ticket = $this->tickets->closeByEmployer($this->scoped($request), $id, $this->ip($request));
+        if (! $ticket) {
+            return response()->json(['message' => 'ticket_not_found'], 404);
+        }
+
+        return response()->json(['ok' => true, 'status' => $ticket->status]);
+    }
+
+    /** GET /portal-ticket-file/{file} (temporary signed URL): one attachment, no login. */
+    public function ticketFileStream(EmployerTicketFile $file)
+    {
+        abort_unless($file->exists(), 404, 'ไม่พบไฟล์แนบ / Attachment not found');
+
+        return $file->response();
     }
 
     private function employer(Request $request): CompanyUser

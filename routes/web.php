@@ -9,6 +9,7 @@ use App\Http\Controllers\api\PortalController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\company\CompanyController;
 use App\Http\Controllers\company\CompanyUserController;
+use App\Http\Controllers\company\EmployerTicketController;
 use App\Http\Controllers\documents\DocumentExplorerController;
 use App\Http\Controllers\documents\DocumentShareController;
 use App\Http\Controllers\ExportExcelExpire\LabourExpireDay90Controller;
@@ -49,6 +50,7 @@ Route::get('/portal-file/{labourModel}/{key}', [PortalController::class, 'file']
 Route::get('/portal-report/{file}', [\App\Http\Controllers\api\EmployerApiController::class, 'downloadReport'])->middleware('signed')->name('portal.report');
 Route::get('/portal-zip/{labourModel}', [\App\Http\Controllers\api\EmployerApiController::class, 'zip'])->middleware('signed')->name('portal.zip');
 Route::get('/portal-zip-selection', [\App\Http\Controllers\api\EmployerApiController::class, 'zipSelectionStream'])->middleware('signed')->name('portal.zipSelection');
+Route::get('/portal-ticket-file/{file}', [\App\Http\Controllers\api\EmployerApiController::class, 'ticketFileStream'])->middleware('signed')->name('portal.ticketFile');
 
 // Shared document folders (no login; the token is the key). Rate-limited per IP.
 Route::prefix('share')->middleware('throttle:120,1')->group(function () {
@@ -132,6 +134,18 @@ Route::middleware('auth')->group(function () {
         Route::put('/company/update/{companyModel}', [CompanyController::class, 'update'])->name('company.update');
     });
     Route::delete('/company/delete/{companyModel}', [CompanyController::class, 'destroy'])->name('company.delete')->middleware('perm:company.delete');
+    // ---------------------------------------------------------------- Tickets from the employer portal
+    Route::middleware('perm:tickets.view')->group(function () {
+        Route::get('/tickets', [EmployerTicketController::class, 'index'])->name('tickets.index');
+        Route::get('/tickets/{ticket}', [EmployerTicketController::class, 'show'])->whereNumber('ticket')->name('tickets.show');
+        Route::get('/tickets/file/{file}', [EmployerTicketController::class, 'file'])->whereNumber('file')->name('tickets.file');
+    });
+    Route::middleware('perm:tickets.reply')->group(function () {
+        Route::post('/tickets/{ticket}/reply', [EmployerTicketController::class, 'reply'])->whereNumber('ticket')->name('tickets.reply');
+        Route::patch('/tickets/{ticket}', [EmployerTicketController::class, 'update'])->whereNumber('ticket')->name('tickets.update');
+    });
+    Route::delete('/tickets/{ticket}', [EmployerTicketController::class, 'destroy'])->whereNumber('ticket')->name('tickets.destroy')->middleware('perm:tickets.delete');
+
     Route::middleware('perm:company.portal_users')->group(function () {
         Route::get('/company/{companyModel}/portal-users', [CompanyUserController::class, 'index'])->name('company.users.index');
         Route::post('/company/{companyModel}/portal-users', [CompanyUserController::class, 'store'])->name('company.users.store');

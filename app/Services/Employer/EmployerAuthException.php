@@ -16,6 +16,9 @@ class EmployerAuthException extends RuntimeException
         'company_not_selected' => 409,
         'otp_invalid' => 422,
         'otp_expired' => 410,
+        'worker_not_found' => 422,
+        'ticket_closed' => 409,
+        'ticket_not_found' => 404,
     ];
 
     public function status(): int

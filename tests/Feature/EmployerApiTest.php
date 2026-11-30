@@ -7,7 +7,10 @@ use App\Mail\EmployerOtp;
 use App\Models\company\CompanyUser;
 use App\Models\company\CompanyUserLink;
 use App\Models\company\EmployerAccessLog;
+use App\Models\company\EmployerTicket;
 use App\Models\company\EmployerToken;
+use App\Mail\EmployerTicketMail;
+use Illuminate\Http\UploadedFile;
 use App\Models\labour\LabourDocument;
 use App\Models\labour\LabourModel;
 use App\Models\User;
@@ -75,7 +78,9 @@ class EmployerApiTest extends TestCase
         Artisan::call('migrate', ['--path' => 'database/migrations/2026_11_30_000001_create_company_users_tables.php', '--force' => true]);
         Artisan::call('migrate', ['--path' => 'database/migrations/2026_11_30_000002_add_staff_to_employer_tables.php', '--force' => true]);
         Artisan::call('migrate', ['--path' => 'database/migrations/2026_11_30_000003_add_two_factor_to_company_users.php', '--force' => true]);
+        Artisan::call('migrate', ['--path' => 'database/migrations/2026_11_30_000004_create_employer_tickets_tables.php', '--force' => true]);
         CompanyUser::forgetTableReady();
+        EmployerTicket::forgetTableReady();
         Storage::fake('local');
         Storage::fake('public');
         config(['filesystems.labour_documents_disk' => 'public']);
@@ -97,6 +102,7 @@ class EmployerApiTest extends TestCase
     {
         Carbon::setTestNow();
         CompanyUser::forgetTableReady();
+        EmployerTicket::forgetTableReady();
         LabourDocument::forgetTableReady();
         Permissions::forget();
         parent::tearDown();
@@ -473,6 +479,89 @@ class EmployerApiTest extends TestCase
 
         // every report is in the trail
         $this->assertSame(3, EmployerAccessLog::where('company_user_id', $user->id)->where('action', 'report')->count());
+    }
+
+    public function test_employers_raise_tickets_that_staff_answer_in_the_admin()
+    {
+        config(['services.tickets.notify' => 'ops@importer.test, boss@importer.test']);
+        $this->assertTrue(Permissions::has('Admin', 'tickets.reply'));
+        $this->assertTrue(Permissions::has('Member', 'tickets.view'));
+        $this->assertFalse(Permissions::has('Member', 'tickets.reply'));
+        $staff = User::create(['name' => 'Staff One', 'email' => 'staff@importer.test', 'password' => bcrypt('x'), 'type' => 'Admin', 'status' => 'enable']);
+        [$user, $token] = $this->employer();
+        $h = ['X-Employer-Token' => $token];
+        $myo = LabourModel::where('labour_passport_number', 'AA1234567')->firstOrFail();
+        $other = LabourModel::where('labour_passport_number', 'BB0000001')->firstOrFail();
+
+        // form data: only the employer's own workers
+        $meta = $this->api($h)->getJson('/api/portal/employer/tickets/meta')->assertOk()->json();
+        $this->assertSame(['MYO MIN AUNG', 'ZIN MAR', 'OLD GUY'], array_column($meta['workers'], 'full_name'));
+        $this->assertSame('data_fix', $meta['categories'][0]['key']);
+
+        // open a ticket with an attachment; a worker of another company is refused; validation
+        $this->api($h)->post('/api/portal/employer/tickets', ['category' => 'data_fix', 'subject' => 'x', 'body' => 'y', 'labour_id' => $other->labour_id])->assertStatus(422)->assertJsonPath('message', 'worker_not_found');
+        $this->api($h)->post('/api/portal/employer/tickets', ['category' => 'bogus', 'subject' => 'x', 'body' => 'y'])->assertStatus(422);
+        $res = $this->api($h)->post('/api/portal/employer/tickets', [
+            'category' => 'data_fix', 'priority' => 'high', 'subject' => 'วันเกิดผิด', 'body' => "วันเกิดในระบบ 06/12/1997\nที่ถูกคือ 06/12/1996", 'labour_id' => $myo->labour_id,
+            'files' => [UploadedFile::fake()->create('passport.pdf', 120, 'application/pdf')],
+        ])->assertStatus(201);
+        $ticket = EmployerTicket::findOrFail($res->json('id'));
+        $this->assertSame('T2611-000' . $ticket->id, $ticket->number);
+        $this->assertSame(['open', 'high', 1, (int) $myo->labour_id, true, false], [$ticket->status, $ticket->priority, (int) $ticket->company_user_id, (int) $ticket->labour_id, $ticket->staff_unread, $ticket->employer_unread]);
+        $this->assertSame(1, $ticket->files()->count());
+        Storage::disk('local')->assertExists($ticket->files()->first()->path);
+        Mail::assertSent(EmployerTicketMail::class, fn (EmployerTicketMail $m) => $m->hasTo('ops@importer.test') && $m->hasTo('boss@importer.test') && ! $m->toEmployer && str_contains($m->url, '/tickets/' . $ticket->id));
+        $this->assertSame('ticket', EmployerAccessLog::latest('id')->first()->action);
+
+        // the employer's list and detail (own company only)
+        $list = $this->api($h)->getJson('/api/portal/employer/tickets')->assertOk()->json();
+        $this->assertSame([1, 1, 1], [$list['total'], $list['counts']['active'], $list['counts']['open']]);
+        $this->assertSame('รอเจ้าหน้าที่', $list['tickets'][0]['status_label']);
+        $detail = $this->api($h)->getJson('/api/portal/employer/tickets/' . $ticket->id)->assertOk()->json('ticket');
+        $this->assertCount(1, $detail['messages']);
+        $this->assertSame('passport.pdf', $detail['messages'][0]['files'][0]['name']);
+        $this->get($detail['messages'][0]['files'][0]['url'])->assertOk(); // signed link, no login
+        $this->get('/portal-ticket-file/' . $ticket->files()->first()->id)->assertStatus(403); // unsigned
+        [$u2, $t2] = $this->employer('hr@other.test', 2);
+        $this->api(['X-Employer-Token' => $t2])->getJson('/api/portal/employer/tickets/' . $ticket->id)->assertStatus(404);
+        $this->assertSame(0, $this->api(['X-Employer-Token' => $t2])->getJson('/api/portal/employer/tickets')->json('total'));
+
+        // admin UI: list with badge, detail, reply with status change -> employer mailed, internal note hidden from the employer
+        $this->actingAs($this->admin())->get('/tickets')->assertOk()->assertSee('วันเกิดผิด')->assertSee('แสงลินฟู้ดส์')->assertSee('เรื่องแจ้งจากนายจ้าง');
+        $this->actingAs($this->admin())->get('/tickets/' . $ticket->id)->assertOk()->assertSee('06/12/1996')->assertSee('passport.pdf')->assertSee('MYO MIN AUNG');
+        $this->assertFalse($ticket->fresh()->staff_unread);
+        $this->actingAs($staff)->post('/tickets/' . $ticket->id . '/reply', ['body' => 'รับเรื่องแล้ว กำลังตรวจสอบกับเอกสารครับ'])->assertRedirect('/tickets/' . $ticket->id);
+        $ticket->refresh();
+        $this->assertSame(['in_progress', 'staff', true, (int) $staff->id], [$ticket->status, $ticket->last_reply_by, $ticket->employer_unread, (int) $ticket->assigned_to]);
+        Mail::assertSent(EmployerTicketMail::class, fn (EmployerTicketMail $m) => $m->hasTo('hr@saenglin.test') && $m->toEmployer && $m->url === 'https://employer.test/tickets/' . $ticket->id);
+        $this->actingAs($staff)->post('/tickets/' . $ticket->id . '/reply', ['body' => 'โน้ต: เช็คกับ HR ของเราก่อน', 'internal' => 1])->assertRedirect();
+        $this->actingAs($this->admin())->get('/tickets/file/' . $ticket->files()->first()->id)->assertOk();
+        $this->actingAs($this->admin('Member'))->post('/tickets/' . $ticket->id . '/reply', ['body' => 'nope'])->assertStatus(403);
+
+        $detail = $this->api($h)->getJson('/api/portal/employer/tickets/' . $ticket->id)->assertOk()->json('ticket');
+        $this->assertSame(['employer', 'staff', 'staff'], array_column($detail['messages'], 'from'));
+        $this->assertSame(['message', 'message', 'status'], array_column($detail['messages'], 'kind')); // the status change is shown, the internal note is not
+        $this->assertStringNotContainsString('โน้ต', json_encode($detail, JSON_UNESCAPED_UNICODE));
+        $this->assertSame('กำลังดำเนินการ', $detail['status_label']);
+        $this->assertFalse($ticket->fresh()->employer_unread); // reading marks it read
+
+        // employer replies -> staff unread; staff resolve; employer reply reopens; employer closes; closed = no more replies
+        $this->api($h)->post('/api/portal/employer/tickets/' . $ticket->id . '/reply', ['body' => 'แนบสำเนาเพิ่มครับ', 'files' => [UploadedFile::fake()->image('id.jpg')]])->assertOk();
+        $this->assertTrue($ticket->fresh()->staff_unread);
+        $this->actingAs($staff)->patch('/tickets/' . $ticket->id, ['status' => 'resolved', 'assigned_to' => $staff->id, 'priority' => 'normal', 'staff_unread' => 0])->assertRedirect();
+        $this->assertSame(['resolved', 'normal'], [$ticket->fresh()->status, $ticket->fresh()->priority]);
+        $this->assertNotNull($ticket->fresh()->resolved_at);
+        $this->api($h)->post('/api/portal/employer/tickets/' . $ticket->id . '/reply', ['body' => 'ยังไม่ตรงครับ'])->assertOk()->assertJsonPath('status', 'open');
+        $this->api($h)->post('/api/portal/employer/tickets/' . $ticket->id . '/close')->assertOk()->assertJsonPath('status', 'closed');
+        $this->api($h)->post('/api/portal/employer/tickets/' . $ticket->id . '/reply', ['body' => 'late'])->assertStatus(409)->assertJsonPath('message', 'ticket_closed');
+        $this->assertSame(0, $this->api($h)->getJson('/api/portal/employer/tickets')->json('counts.active'));
+
+        // delete needs tickets.delete (MasterAdmin); files go with it
+        $path = $ticket->files()->first()->path;
+        $this->actingAs($staff)->delete('/tickets/' . $ticket->id)->assertStatus(403);
+        $this->actingAs($this->admin())->delete('/tickets/' . $ticket->id)->assertRedirect('/tickets');
+        $this->assertSame(0, EmployerTicket::count());
+        Storage::disk('local')->assertMissing($path);
     }
 
     public function test_without_mail_the_admin_gets_the_link_to_pass_on()

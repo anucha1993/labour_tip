@@ -35,6 +35,11 @@ return [
         'key' => env('PORTAL_API_KEY'),
     ],
 
+    // Tickets raised on the employer portal: comma-separated staff addresses to notify (empty = no mail).
+    'tickets' => [
+        'notify' => env('TICKET_NOTIFY_EMAIL', ''),
+    ],
+
     // Employer portal (employer.importer168.com): where invite / reset links point, session token life.
     'employer' => [
         'url' => env('EMPLOYER_PORTAL_URL', 'https://customer.importer168.com'),

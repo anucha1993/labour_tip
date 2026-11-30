@@ -45,6 +45,12 @@ Route::prefix('portal')->middleware('portal.key')->group(function () {
             Route::get('/documents/search', [EmployerApiController::class, 'searchDocuments'])->name('api.employer.documents.search');
             Route::post('/documents/zip', [EmployerApiController::class, 'zipSelection'])->middleware('throttle:30,1')->name('api.employer.documents.zip');
             Route::post('/workers/{id}/zip', [EmployerApiController::class, 'zipLink'])->whereNumber('id')->middleware('throttle:30,1')->name('api.employer.zipLink');
+            Route::get('/tickets', [EmployerApiController::class, 'tickets'])->name('api.employer.tickets');
+            Route::get('/tickets/meta', [EmployerApiController::class, 'ticketMeta'])->name('api.employer.tickets.meta');
+            Route::post('/tickets', [EmployerApiController::class, 'createTicket'])->middleware('throttle:20,1')->name('api.employer.tickets.create');
+            Route::get('/tickets/{id}', [EmployerApiController::class, 'ticket'])->whereNumber('id')->name('api.employer.tickets.show');
+            Route::post('/tickets/{id}/reply', [EmployerApiController::class, 'replyTicket'])->whereNumber('id')->middleware('throttle:30,1')->name('api.employer.tickets.reply');
+            Route::post('/tickets/{id}/close', [EmployerApiController::class, 'closeTicket'])->whereNumber('id')->name('api.employer.tickets.close');
         });
     });
 });

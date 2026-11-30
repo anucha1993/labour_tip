@@ -18,6 +18,7 @@ class EmployerAccessLog extends Model
         'select_company' => 'เลือกบริษัท (มุมมองเจ้าหน้าที่)',
         'two_factor' => 'ตั้งค่ายืนยัน 2 ขั้น',
         'profile' => 'แก้ไขโปรไฟล์',
+        'ticket' => 'แจ้งเรื่อง / ตอบเรื่อง',
     ];
 
     protected $table = 'employer_access_logs';

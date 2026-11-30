@@ -66,6 +66,13 @@
                 <i class="mdi mdi-domain"></i><span class="label">บริษัท / นายจ้าง</span>
             </a>
             @endcan
+            @can('tickets.view')
+            @php $ticketUnread = \App\Services\Employer\EmployerTickets::staffUnreadCount(); @endphp
+            <a href="{{ route('tickets.index') }}" class="sb-link {{ request()->routeIs('tickets.*') ? 'active' : '' }}">
+                <i class="mdi mdi-ticket"></i><span class="label">เรื่องแจ้งจากนายจ้าง</span>
+                @if ($ticketUnread > 0)<span class="sb-badge" title="ข้อความใหม่จากนายจ้าง">{{ $ticketUnread > 99 ? '99+' : $ticketUnread }}</span>@endif
+            </a>
+            @endcan
             @can('agency.view')
             <a href="{{ route('agency.index') }}" class="sb-link {{ request()->routeIs('agency.*') ? 'active' : '' }}">
                 <i class="mdi mdi-earth"></i><span class="label">เอเจนซี่</span>
