@@ -232,8 +232,12 @@ class EmployerApiTest extends TestCase
         $doc = $myo->documents()->create(['name' => 'Passport', 'disk' => 'public', 'path' => 'AA1234567/passport.pdf', 'original_name' => 'passport.pdf', 'size' => 8, 'mime' => 'application/pdf']);
         $link = $this->api($h)->getJson('/api/portal/employer/workers/' . $myo->labour_id . '/documents/' . $doc->id . '/link')->assertOk()->json();
         $this->assertStringStartsWith('http://admin.test/portal-file/' . $myo->labour_id . '/' . $doc->id . '?', $link['url']);
-        $this->get($link['url'])->assertOk();
+        $this->get($link['url'])->assertOk()->assertHeader('Access-Control-Allow-Origin', rtrim(config('services.employer.url'), '/'));
         $this->api($h)->getJson('/api/portal/employer/workers/' . $other->labour_id . '/documents/' . $doc->id . '/link')->assertStatus(404);
+        // every document in the profile carries a signed preview link (thumbnails / preview panel need no extra call)
+        $docs = $this->api($h)->getJson('/api/portal/employer/workers/' . $myo->labour_id)->json('profile.documents');
+        $this->assertStringStartsWith('http://admin.test/portal-file/' . $myo->labour_id . '/' . $doc->id . '?', $docs[0]['preview_url']);
+        $this->get($docs[0]['preview_url'])->assertOk();
 
         // zip of chosen files: unknown keys dropped, signed stream on the admin domain, other company's worker 404
         Storage::disk('public')->put('AA1234567/visa.pdf', '%PDF-1.4 visa');

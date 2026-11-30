@@ -239,6 +239,13 @@ class EmployerData
         }
         $data = $this->profile->make($labour);
         unset($data['agency']); // commercial detail, not for employers
+        // Signed preview links (same 15 min as the other links) so the portal can draw thumbnails / previews
+        // without one API call per file.
+        $expires = now()->addMinutes(WorkerProfile::LINK_MINUTES);
+        foreach ($data['documents'] as &$doc) {
+            $doc['preview_url'] = URL::temporarySignedRoute('portal.file', $expires, ['labourModel' => $labour->labour_id, 'key' => $doc['key']]);
+        }
+        unset($doc);
 
         return $data;
     }

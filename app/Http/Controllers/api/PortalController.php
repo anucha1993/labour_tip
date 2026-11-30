@@ -99,13 +99,28 @@ class PortalController extends Controller
             $photos = app(LabourPhotoService::class);
             abort_unless($photos->exists($labourModel), 404, 'No photo');
 
-            return $photos->response($labourModel);
+            return $this->allowEmployerOrigin($photos->response($labourModel));
         }
 
         $doc = WorkerProfile::findDocument($labourModel, $key);
         abort_unless($doc && $doc->exists(), 404, 'ไม่พบไฟล์เอกสาร / Document not found');
 
-        return $doc->openResponse();
+        return $this->allowEmployerOrigin($doc->openResponse());
+    }
+
+    /**
+     * The employer portal draws PDF thumbnails in the browser (pdf.js fetches the file), which needs CORS from
+     * this domain. The signature is still the only credential; the header just lets that one origin read the bytes.
+     */
+    private function allowEmployerOrigin($response)
+    {
+        $origin = rtrim((string) config('services.employer.url'), '/');
+        if ($origin !== '' && $response instanceof \Symfony\Component\HttpFoundation\Response) {
+            $response->headers->set('Access-Control-Allow-Origin', $origin);
+            $response->headers->set('Vary', 'Origin', false);
+        }
+
+        return $response;
     }
 
     /** Name login: compare letters/digits only, then use the birthday to tell namesakes apart. */
