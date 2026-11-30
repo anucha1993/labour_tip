@@ -79,6 +79,7 @@ class EmployerApiTest extends TestCase
         Artisan::call('migrate', ['--path' => 'database/migrations/2026_11_30_000002_add_staff_to_employer_tables.php', '--force' => true]);
         Artisan::call('migrate', ['--path' => 'database/migrations/2026_11_30_000003_add_two_factor_to_company_users.php', '--force' => true]);
         Artisan::call('migrate', ['--path' => 'database/migrations/2026_11_30_000004_create_employer_tickets_tables.php', '--force' => true]);
+        Artisan::call('migrate', ['--path' => 'database/migrations/2026_11_30_000005_create_employer_ticket_labours_table.php', '--force' => true]);
         CompanyUser::forgetTableReady();
         EmployerTicket::forgetTableReady();
         Storage::fake('local');
@@ -500,15 +501,17 @@ class EmployerApiTest extends TestCase
 
         // open a ticket with an attachment; a worker of another company is refused; validation
         $this->api($h)->post('/api/portal/employer/tickets', ['category' => 'data_fix', 'subject' => 'x', 'body' => 'y', 'labour_id' => $other->labour_id])->assertStatus(422)->assertJsonPath('message', 'worker_not_found');
+        $this->api($h)->post('/api/portal/employer/tickets', ['category' => 'data_fix', 'subject' => 'x', 'body' => 'y', 'labour_ids' => [$myo->labour_id, $other->labour_id]])->assertStatus(422)->assertJsonPath('message', 'worker_not_found'); // one foreign id spoils the set
         $this->api($h)->post('/api/portal/employer/tickets', ['category' => 'bogus', 'subject' => 'x', 'body' => 'y'])->assertStatus(422);
         $res = $this->api($h)->post('/api/portal/employer/tickets', [
-            'category' => 'data_fix', 'priority' => 'high', 'subject' => 'วันเกิดผิด', 'body' => "วันเกิดในระบบ 06/12/1997\nที่ถูกคือ 06/12/1996", 'labour_id' => $myo->labour_id,
+            'category' => 'data_fix', 'priority' => 'high', 'subject' => 'วันเกิดผิด', 'body' => "วันเกิดในระบบ 06/12/1997\nที่ถูกคือ 06/12/1996", 'labour_ids' => [$myo->labour_id, LabourModel::where('labour_passport_number', 'AA2222222')->value('labour_id')],
             'files' => [UploadedFile::fake()->create('passport.pdf', 120, 'application/pdf')],
         ])->assertStatus(201);
         $ticket = EmployerTicket::findOrFail($res->json('id'));
         $this->assertSame('T2611-000' . $ticket->id, $ticket->number);
         $this->assertSame(['open', 'high', 1, (int) $myo->labour_id, true, false], [$ticket->status, $ticket->priority, (int) $ticket->company_user_id, (int) $ticket->labour_id, $ticket->staff_unread, $ticket->employer_unread]);
         $this->assertSame(1, $ticket->files()->count());
+        $this->assertSame(['MYO MIN AUNG', 'ZIN MAR'], array_column($ticket->labourList(), 'full_name'));
         Storage::disk('local')->assertExists($ticket->files()->first()->path);
         Mail::assertSent(EmployerTicketMail::class, fn (EmployerTicketMail $m) => $m->hasTo('ops@importer.test') && $m->hasTo('boss@importer.test') && ! $m->toEmployer && str_contains($m->url, '/tickets/' . $ticket->id));
         $this->assertSame('ticket', EmployerAccessLog::latest('id')->first()->action);
@@ -517,6 +520,7 @@ class EmployerApiTest extends TestCase
         $list = $this->api($h)->getJson('/api/portal/employer/tickets')->assertOk()->json();
         $this->assertSame([1, 1, 1], [$list['total'], $list['counts']['active'], $list['counts']['open']]);
         $this->assertSame('รอเจ้าหน้าที่', $list['tickets'][0]['status_label']);
+        $this->assertSame(['MYO MIN AUNG', 'ZIN MAR'], array_column($list['tickets'][0]['labours'], 'full_name'));
         $detail = $this->api($h)->getJson('/api/portal/employer/tickets/' . $ticket->id)->assertOk()->json('ticket');
         $this->assertCount(1, $detail['messages']);
         $this->assertSame('passport.pdf', $detail['messages'][0]['files'][0]['name']);
@@ -528,7 +532,8 @@ class EmployerApiTest extends TestCase
 
         // admin UI: list with badge, detail, reply with status change -> employer mailed, internal note hidden from the employer
         $this->actingAs($this->admin())->get('/tickets')->assertOk()->assertSee('วันเกิดผิด')->assertSee('แสงลินฟู้ดส์')->assertSee('เรื่องแจ้งจากนายจ้าง');
-        $this->actingAs($this->admin())->get('/tickets/' . $ticket->id)->assertOk()->assertSee('06/12/1996')->assertSee('passport.pdf')->assertSee('MYO MIN AUNG');
+        $this->actingAs($this->admin())->get('/tickets/' . $ticket->id)->assertOk()->assertSee('06/12/1996')->assertSee('passport.pdf')->assertSee('MYO MIN AUNG')->assertSee('ZIN MAR')->assertSee('แรงงาน (2)');
+        $this->actingAs($this->admin())->get('/tickets?q=ZIN')->assertOk()->assertSee('วันเกิดผิด')->assertSee('+1');
         $this->assertFalse($ticket->fresh()->staff_unread);
         $this->actingAs($staff)->post('/tickets/' . $ticket->id . '/reply', ['body' => 'รับเรื่องแล้ว กำลังตรวจสอบกับเอกสารครับ'])->assertRedirect('/tickets/' . $ticket->id);
         $ticket->refresh();

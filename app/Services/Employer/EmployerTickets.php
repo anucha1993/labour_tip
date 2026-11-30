@@ -61,7 +61,7 @@ class EmployerTickets
             $counts[$s] = (clone $base)->where('status', $s)->count();
         }
 
-        $q = (clone $base)->with(['employer', 'staffOpener', 'labour']);
+        $q = (clone $base)->with(['employer', 'staffOpener', 'labour', 'labours']);
         $status = $f['status'] ?? 'active';
         if ($status === 'active') {
             $q->whereIn('status', EmployerTicket::ACTIVE);
@@ -93,15 +93,15 @@ class EmployerTickets
     /** Open a ticket from the portal. */
     public function create(CompanyUser $user, array $in, array $files, ?string $ip): EmployerTicket
     {
-        $labourId = null;
-        if (! empty($in['labour_id'])) {
-            $labourId = LabourModel::where('company_id', $user->company_id)->where('labour_id', (int) $in['labour_id'])->value('labour_id');
-            if (! $labourId) {
-                throw new EmployerAuthException('worker_not_found');
-            }
+        // workers: labour_ids[] (several) and/or labour_id (one); every id must belong to the employer's company
+        $wanted = array_values(array_unique(array_filter(array_map('intval', array_merge((array) ($in['labour_ids'] ?? []), [(int) ($in['labour_id'] ?? 0)])))));
+        $labourIds = $wanted ? LabourModel::where('company_id', $user->company_id)->whereIn('labour_id', $wanted)->pluck('labour_id')->map(fn ($v) => (int) $v)->all() : [];
+        if (count($labourIds) !== count($wanted)) {
+            throw new EmployerAuthException('worker_not_found');
         }
+        $labourId = $labourIds[0] ?? null;
 
-        $ticket = DB::transaction(function () use ($user, $in, $files, $labourId) {
+        $ticket = DB::transaction(function () use ($user, $in, $files, $labourId, $labourIds) {
             $ticket = EmployerTicket::create([
                 'number' => 'tmp-' . Str::random(8),
                 'company_id' => $user->company_id,
@@ -119,6 +119,9 @@ class EmployerTickets
             ]);
             $ticket->number = EmployerTicket::makeNumber($ticket->id);
             $ticket->save();
+            if ($labourIds) {
+                $ticket->labours()->sync($labourIds);
+            }
             $msg = $this->addMessage($ticket, $user, null, 'message', trim($in['body']), $files);
             $ticket->setRelation('firstMessage', $msg);
 
@@ -134,7 +137,7 @@ class EmployerTickets
     /** One ticket with its visible thread (staff-only notes hidden). Marks staff replies as read. */
     public function show(CompanyUser $user, int $id): ?array
     {
-        $ticket = EmployerTicket::with(['employer', 'staffOpener', 'labour', 'assignee'])->where('company_id', $user->company_id)->find($id);
+        $ticket = EmployerTicket::with(['employer', 'staffOpener', 'labour', 'labours', 'assignee'])->where('company_id', $user->company_id)->find($id);
         if (! $ticket) {
             return null;
         }
@@ -272,6 +275,7 @@ class EmployerTickets
         }
         $ticket->files()->delete();
         $ticket->messages()->delete();
+        $ticket->labours()->detach();
         $ticket->delete();
     }
 
@@ -341,6 +345,7 @@ class EmployerTickets
             'unread' => (bool) $t->employer_unread,
             'opened_by' => $t->openerName(),
             'labour' => $t->labour ? ['id' => (int) $t->labour->labour_id, 'full_name' => trim((string) $t->labour->labour_fullname), 'passport_number' => (string) $t->labour->labour_passport_number] : null,
+            'labours' => $t->labourList(),
             'last_reply_by' => $t->last_reply_by,
             'last_message_at' => optional($t->last_message_at)->toIso8601String(),
             'created_at' => optional($t->created_at)->toIso8601String(),
@@ -374,7 +379,7 @@ class EmployerTickets
             return;
         }
         try {
-            $ticket->loadMissing(['company', 'labour']);
+            $ticket->loadMissing(['company', 'labour', 'labours']);
             Mail::to($to)->send(new EmployerTicketMail($ticket, $msg, false, route('tickets.show', $ticket->id), $event));
         } catch (\Throwable $e) {
             logger()->warning('Ticket staff mail failed: ' . $e->getMessage());
@@ -388,7 +393,7 @@ class EmployerTickets
             return;
         }
         try {
-            $ticket->loadMissing(['company', 'labour']);
+            $ticket->loadMissing(['company', 'labour', 'labours']);
             Mail::to($employer->email)->send(new EmployerTicketMail($ticket, $msg, true, EmployerAccounts::portalUrl('/tickets/' . $ticket->id), $event));
         } catch (\Throwable $e) {
             logger()->warning('Ticket employer mail failed: ' . $e->getMessage());

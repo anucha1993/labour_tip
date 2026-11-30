@@ -53,7 +53,7 @@
                             <div class="sub"><span class="text-mono">{{ $t->number }}</span> · <i class="mdi {{ EmployerTicket::CATEGORIES[$t->category]['icon'] ?? 'mdi-ticket' }}"></i> {{ $t->categoryLabel() }}@if ($t->priority === 'high') · <span class="badge-soft badge-soft-danger">ด่วน</span>@elseif ($t->priority === 'low') · <span class="text-3">ต่ำ</span>@endif</div>
                         </td>
                         <td>{{ optional($t->company)->company_name ?: '-' }}<div class="sub">{{ $t->openerName() }}</div></td>
-                        <td class="d-none d-lg-table-cell">@if ($t->labour)<a href="{{ route('labour.show', $t->labour_id) }}" class="text-reset">{{ $t->labour->labour_fullname }}</a><div class="sub text-mono">{{ $t->labour->labour_passport_number }}</div>@else<span class="text-3">-</span>@endif</td>
+                        <td class="d-none d-lg-table-cell">@php $ls = $t->labourList(); @endphp@if ($ls)<a href="{{ route('labour.show', $ls[0]['id']) }}" class="text-reset">{{ $ls[0]['full_name'] }}</a>@if (count($ls) > 1) <span class="badge-soft badge-soft-secondary" title="{{ collect($ls)->pluck('full_name')->implode(', ') }}">+{{ count($ls) - 1 }}</span>@endif<div class="sub text-mono">{{ $ls[0]['passport_number'] }}</div>@else<span class="text-3">-</span>@endif</td>
                         <td><span class="badge-soft badge-soft-{{ $t->statusColor() }}">{{ $t->statusLabel() }}</span></td>
                         <td class="d-none d-md-table-cell">{{ optional($t->assignee)->name ?: '-' }}</td>
                         <td class="d-none d-md-table-cell text-2">{{ fmt_datetime($t->last_message_at) }}<div class="sub">{{ $t->last_reply_by === 'staff' ? 'เจ้าหน้าที่ตอบ' : 'นายจ้างส่ง' }}</div></td>

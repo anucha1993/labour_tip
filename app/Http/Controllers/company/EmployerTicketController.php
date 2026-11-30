@@ -46,7 +46,7 @@ class EmployerTicketController extends Controller
             foreach (array_keys(EmployerTicket::STATUSES) as $s) {
                 $counts[$s] = (clone $base)->where('status', $s)->count();
             }
-            $q = EmployerTicket::with(['company', 'employer', 'staffOpener', 'labour', 'assignee']);
+            $q = EmployerTicket::with(['company', 'employer', 'staffOpener', 'labour', 'labours', 'assignee']);
             if ($f['status'] === 'active') {
                 $q->whereIn('status', EmployerTicket::ACTIVE);
             } elseif ($f['status'] === 'unread') {
@@ -71,7 +71,7 @@ class EmployerTicketController extends Controller
                 $kw = '%' . $f['q'] . '%';
                 $q->where(fn ($w) => $w->where('subject', 'like', $kw)->orWhere('number', 'like', $kw)
                     ->orWhereHas('company', fn ($c) => $c->where('company_name', 'like', $kw))
-                    ->orWhereHas('labour', fn ($l) => $l->where('labour_fullname', 'like', $kw)->orWhere('labour_passport_number', 'like', $kw)));
+                    ->orWhereHas('labours', fn ($l) => $l->where('labour_fullname', 'like', $kw)->orWhere('labour_passport_number', 'like', $kw)));
             }
             $rows = $q->orderByRaw('CASE WHEN staff_unread THEN 0 ELSE 1 END')
                 ->orderByRaw("CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END")
@@ -90,7 +90,7 @@ class EmployerTicketController extends Controller
 
     public function show(Request $request, EmployerTicket $ticket)
     {
-        $ticket->load(['company', 'employer', 'staffOpener', 'labour', 'assignee', 'messages.employer', 'messages.staff', 'messages.files']);
+        $ticket->load(['company', 'employer', 'staffOpener', 'labour', 'labours', 'assignee', 'messages.employer', 'messages.staff', 'messages.files']);
         if ($ticket->staff_unread && user_can('tickets.reply')) {
             $ticket->forceFill(['staff_unread' => false])->saveQuietly();
         }

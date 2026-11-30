@@ -5,8 +5,8 @@
     <p style="color: #6b7280; font-size: 13px; margin-bottom: 4px;">{{ $ticket->number }} · {{ $ticket->categoryLabel() }} · {{ optional($ticket->company)->company_name }}</p>
     <h2 style="margin: 0 0 12px; font-size: 20px; color: #0b6f65;">{{ $event }}</h2>
     <p style="margin: 0 0 6px;"><b>เรื่อง:</b> {{ $ticket->subject }}</p>
-    @if ($ticket->labour)
-        <p style="margin: 0 0 6px;"><b>แรงงาน:</b> {{ $ticket->labour->labour_fullname }} ({{ $ticket->labour->labour_passport_number }})</p>
+    @if ($ticket->labourList())
+        <p style="margin: 0 0 6px;"><b>แรงงาน:</b> {{ collect($ticket->labourList())->map(fn ($l) => $l['full_name'] . ' (' . $l['passport_number'] . ')')->implode(', ') }}</p>
     @endif
     <p style="margin: 0 0 14px;"><b>สถานะ:</b> {{ $toEmployer ? (\App\Models\company\EmployerTicket::STATUSES[$ticket->status]['employer'] ?? $ticket->status) : $ticket->statusLabel() }}</p>
     @if ($message)

@@ -70,7 +70,13 @@
                         <dt>ประเภท</dt><dd><i class="mdi {{ EmployerTicket::CATEGORIES[$ticket->category]['icon'] ?? '' }}"></i> {{ $ticket->categoryLabel() }}</dd>
                         <dt>บริษัท</dt><dd>@if ($ticket->company)<a href="{{ route('company.users.index', $ticket->company_id) }}">{{ $ticket->company->company_name }}</a>@else - @endif</dd>
                         <dt>ผู้แจ้ง</dt><dd>{{ $ticket->openerName() }}@if ($ticket->employer)<div class="sub">{{ $ticket->employer->email }}</div>@endif</dd>
-                        <dt>แรงงาน</dt><dd>@if ($ticket->labour)<a href="{{ route('labour.show', $ticket->labour_id) }}">{{ $ticket->labour->labour_fullname }}</a><div class="sub text-mono">{{ $ticket->labour->labour_passport_number }}</div>@if (user_can('labour.edit'))<a href="{{ route('labour.edit', $ticket->labour_id) }}" class="btn btn-soft btn-sm mt-1"><i class="mdi mdi-pencil"></i> แก้ไขข้อมูลแรงงาน</a>@endif @else <span class="text-3">ไม่ระบุ</span>@endif</dd>
+                        <dt>แรงงาน{{ count($ticket->labourList()) > 1 ? ' (' . count($ticket->labourList()) . ')' : '' }}</dt><dd>
+                            @forelse ($ticket->labourList() as $l)
+                                <div class="d-flex align-items-center gap-2 {{ $loop->last ? '' : 'mb-1' }}"><span><a href="{{ route('labour.show', $l['id']) }}">{{ $l['full_name'] }}</a> <span class="text-mono text-3 small">{{ $l['passport_number'] }}</span></span>@if (user_can('labour.edit'))<a href="{{ route('labour.edit', $l['id']) }}" class="btn btn-soft btn-sm py-0 px-1" title="แก้ไขข้อมูลแรงงาน"><i class="mdi mdi-pencil"></i></a>@endif</div>
+                            @empty
+                                <span class="text-3">ไม่ระบุ</span>
+                            @endforelse
+                        </dd>
                         <dt>แจ้งเมื่อ</dt><dd>{{ fmt_datetime($ticket->created_at) }}</dd>
                         <dt>ล่าสุด</dt><dd>{{ fmt_datetime($ticket->last_message_at) }}</dd>
                         @if ($ticket->resolved_at)<dt>แก้ไขเมื่อ</dt><dd>{{ fmt_datetime($ticket->resolved_at) }}</dd>@endif

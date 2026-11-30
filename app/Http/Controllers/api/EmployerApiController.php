@@ -442,6 +442,8 @@ class EmployerApiController extends Controller
             'subject' => ['required', 'string', 'max:190'],
             'body' => ['required', 'string', 'max:5000'],
             'labour_id' => ['nullable', 'integer'],
+            'labour_ids' => ['nullable', 'array', 'max:100'],
+            'labour_ids.*' => ['integer'],
             'files' => ['nullable', 'array', 'max:' . EmployerTicketFile::MAX_FILES],
             'files.*' => ['file', 'max:' . EmployerTicketFile::MAX_KB, 'mimes:' . implode(',', EmployerTicketFile::MIMES)],
         ]);

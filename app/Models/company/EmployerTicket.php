@@ -82,6 +82,23 @@ class EmployerTicket extends Model
         return $this->belongsTo(LabourModel::class, 'labour_id', 'labour_id');
     }
 
+    /** All workers the ticket is about (labour_id = the first of them). */
+    public function labours()
+    {
+        return $this->belongsToMany(LabourModel::class, 'employer_ticket_labours', 'ticket_id', 'labour_id', 'id', 'labour_id')->orderBy('labour_fullname');
+    }
+
+    /** @return array<int, array{id:int, full_name:string, passport_number:string}> */
+    public function labourList(): array
+    {
+        $rows = $this->relationLoaded('labours') || $this->exists ? $this->labours : collect();
+        if ($rows->isEmpty() && $this->labour) {
+            $rows = collect([$this->labour]);
+        }
+
+        return $rows->map(fn ($l) => ['id' => (int) $l->labour_id, 'full_name' => trim((string) $l->labour_fullname), 'passport_number' => (string) $l->labour_passport_number])->values()->all();
+    }
+
     public function messages()
     {
         return $this->hasMany(EmployerTicketMessage::class, 'ticket_id')->orderBy('id');
