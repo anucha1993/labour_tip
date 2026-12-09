@@ -275,12 +275,13 @@ class LabourQueryService
      * Companies with head-counts. Returns the real total so the model never mistakes a page for the whole list;
      * $limit up to MAX_COMPANY_ROWS, $offset for the next page.
      */
-    public function listCompanies(?string $keyword, int $limit = 50, int $offset = 0): array
+    /** Companies by name part and/or by the marketing coordinator (contact_sale) who looks after them. */
+    public function listCompanies(?string $keyword, int $limit = 50, int $offset = 0, ?string $contactSale = null): array
     {
         $limit = max(1, min($limit, self::MAX_COMPANY_ROWS));
         $offset = max(0, $offset);
-        $total = (int) $this->companyQuery($keyword)->count();
-        $rows = $this->companyQuery($keyword, true)
+        $total = (int) $this->companyQuery($keyword, false, $contactSale)->count();
+        $rows = $this->companyQuery($keyword, true, $contactSale)
             ->orderBy('company.company_name')->offset($offset)->limit($limit)->get()
             ->map(fn ($r) => [
                 'company_id' => (int) $r->company_id,
@@ -300,19 +301,22 @@ class LabourQueryService
             'note' => $offset + $shown < $total
                 ? 'แสดง ' . ($offset + 1) . '-' . ($offset + $shown) . ' จากทั้งหมด ' . $total . ' บริษัท (ขอหน้าถัดไปด้วย offset=' . ($offset + $shown) . ' หรือ limit สูงสุด ' . self::MAX_COMPANY_ROWS . ' หรือใช้ create_company_report เพื่อออก Excel ทั้งหมด)'
                 : 'ครบทั้งหมด ' . $total . ' บริษัท',
+            'filter' => array_filter(['keyword' => $keyword, 'contact_sale' => $contactSale]),
             'companies' => $rows,
         ];
     }
 
-    /** Every company (optionally filtered by name) with contact details and head-counts, for the Excel export. */
-    public function exportCompanies(?string $keyword): Collection
+    /** Every company (optionally filtered by name / coordinator) with contact details and head-counts, for the Excel export. */
+    public function exportCompanies(?string $keyword, ?string $contactSale = null): Collection
     {
-        return $this->companyQuery($keyword, true)->orderBy('company.company_name')->get();
+        return $this->companyQuery($keyword, true, $contactSale)->orderBy('company.company_name')->get();
     }
 
-    private function companyQuery(?string $keyword, bool $withCounts = false)
+    private function companyQuery(?string $keyword, bool $withCounts = false, ?string $contactSale = null)
     {
-        $q = DB::table('company')->when($keyword, fn ($q) => $q->where('company.company_name', 'LIKE', '%' . $keyword . '%'));
+        $q = DB::table('company')
+            ->when($keyword, fn ($q) => $q->where('company.company_name', 'LIKE', '%' . $keyword . '%'))
+            ->when($contactSale, fn ($q) => $q->where('company.company_contact_sale', 'LIKE', '%' . $contactSale . '%'));
         if (! $withCounts) {
             return $q;
         }

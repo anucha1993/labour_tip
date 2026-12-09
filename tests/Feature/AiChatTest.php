@@ -517,6 +517,11 @@ class AiChatTest extends TestCase
         $this->assertSame('ครบทั้งหมด 2 บริษัท', $svc->listCompanies(null, 500)['note']);
         $this->assertSame(1, $svc->listCompanies(null, 1, 1)['shown']);
         $this->assertSame(0, $svc->listCompanies('ไม่มีบริษัทนี้')['total']);
+        // by marketing coordinator (contact_sale), not by company name
+        $byContact = $svc->listCompanies(null, 50, 0, 'ตุ๊กกี้');
+        $this->assertSame([1, 'เก่ง เอ็นจิเนียริ่ง', ['contact_sale' => 'ตุ๊กกี้']], [$byContact['total'], $byContact['companies'][0]['company_name'], $byContact['filter']]);
+        $this->assertSame(0, $svc->listCompanies('ตุ๊กกี้')['total']);
+        $this->assertSame(1, $svc->exportCompanies(null, 'ตุ๊กตา')->count());
 
         Http::fake(['api.openai.com/*' => Http::sequence()
             ->push($this->openAiReply(['role' => 'assistant', 'content' => null, 'tool_calls' => [

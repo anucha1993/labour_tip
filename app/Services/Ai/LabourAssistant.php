@@ -178,7 +178,7 @@ class LabourAssistant
             'search_labours' => $this->query->search($args['filters'] ?? []),
             'count_labours' => $this->query->count(($args['filters'] ?? []) + ['group_by' => $args['group_by'] ?? null]),
             'get_labour_detail' => $this->query->detail((string) ($args['query'] ?? '')),
-            'list_companies' => $this->query->listCompanies($args['keyword'] ?? null, (int) ($args['limit'] ?? 50), (int) ($args['offset'] ?? 0)),
+            'list_companies' => $this->query->listCompanies($this->opt($args, 'keyword'), (int) ($args['limit'] ?? 50), (int) ($args['offset'] ?? 0), $this->opt($args, 'contact_sale')),
             'create_company_report' => $this->createCompanyReport($args, $reports),
             'list_agencies' => $this->query->listAgencies(),
             'create_excel_report' => $this->createReport($args, $reports),
@@ -453,11 +453,12 @@ class LabourAssistant
     /** Excel of companies / employers (all of them, or those matching a keyword). */
     private function createCompanyReport(array $args, array &$reports): array
     {
-        $keyword = trim((string) ($args['keyword'] ?? '')) ?: null;
+        $keyword = $this->opt($args, 'keyword');
+        $contactSale = $this->opt($args, 'contact_sale');
         $title = mb_substr(trim((string) ($args['title'] ?? 'รายชื่อบริษัท')), 0, 80) ?: 'รายชื่อบริษัท';
-        $rows = $this->query->exportCompanies($keyword);
+        $rows = $this->query->exportCompanies($keyword, $contactSale);
         if ($rows->isEmpty()) {
-            return ['created' => false, 'rows' => 0, 'message' => 'ไม่พบบริษัท' . ($keyword ? 'ที่ชื่อมีคำว่า "' . $keyword . '"' : '') . ' จึงไม่ได้สร้างไฟล์'];
+            return ['created' => false, 'rows' => 0, 'message' => 'ไม่พบบริษัท' . ($keyword ? 'ที่ชื่อมีคำว่า "' . $keyword . '"' : '') . ($contactSale ? 'ที่ผู้ประสานงานการตลาดคือ "' . $contactSale . '"' : '') . ' จึงไม่ได้สร้างไฟล์'];
         }
 
         $file = 'ai-reports/' . now()->format('Ymd_His') . '_' . Str::lower(Str::random(8)) . '.xlsx';
@@ -475,6 +476,12 @@ class LabourAssistant
         $reports[] = $report;
 
         return ['created' => true, 'note' => 'ไฟล์มีครบทุกบริษัท ' . $rows->count() . ' แห่ง (1 แถวต่อบริษัท)'] + $report;
+    }
+
+    /** Trimmed string argument, null when missing or blank. */
+    private function opt(array $args, string $key): ?string
+    {
+        return trim((string) ($args[$key] ?? '')) ?: null;
     }
 
     private function createReport(array $args, array &$reports): array
@@ -664,10 +671,11 @@ class LabourAssistant
                 ],
                 'required' => ['query'],
             ]),
-            $fn('list_companies', 'รายชื่อบริษัท/นายจ้าง พร้อมจำนวนแรงงาน คืน total = จำนวนบริษัททั้งหมดในระบบ (ไม่ใช่จำนวนที่แสดง) ค่าเริ่มต้นแสดง 50 รายการ ขอได้ถึง ' . LabourQueryService::MAX_COMPANY_ROWS . ' ด้วย limit หรือเลื่อนหน้าด้วย offset', [
+            $fn('list_companies', 'รายชื่อบริษัท/นายจ้าง พร้อมจำนวนแรงงาน กรองด้วยชื่อบริษัท (keyword) และ/หรือชื่อผู้ประสานงานการตลาดที่ดูแล (contact_sale) คืน total = จำนวนบริษัททั้งหมดในระบบ (ไม่ใช่จำนวนที่แสดง) ค่าเริ่มต้นแสดง 50 รายการ ขอได้ถึง ' . LabourQueryService::MAX_COMPANY_ROWS . ' ด้วย limit หรือเลื่อนหน้าด้วย offset', [
                 'type' => 'object',
                 'properties' => [
-                    'keyword' => ['type' => 'string', 'description' => 'บางส่วนของชื่อบริษัท (เว้นว่าง = ทุกบริษัท)'],
+                    'keyword' => ['type' => 'string', 'description' => 'บางส่วนของชื่อบริษัท (เว้นว่าง = ทุกบริษัท) ห้ามใส่ชื่อคน'],
+                    'contact_sale' => ['type' => 'string', 'description' => 'ชื่อผู้ประสานงานการตลาด/เซลล์ที่ดูแลบริษัท เช่น พอน ตุ๊กกี้ (ใช้เมื่อถามว่าใครดูแลบริษัทไหน)'],
                     'limit' => ['type' => 'integer', 'description' => 'จำนวนที่ต้องการ ไม่เกิน ' . LabourQueryService::MAX_COMPANY_ROWS . ' (ผู้ใช้ขอ "ทั้งหมด" ให้ใส่ค่าสูงสุด)'],
                     'offset' => ['type' => 'integer', 'description' => 'ข้ามกี่รายการแรก (หน้าถัดไป)'],
                 ],
@@ -676,7 +684,8 @@ class LabourAssistant
                 'type' => 'object',
                 'properties' => [
                     'title' => ['type' => 'string', 'description' => 'ชื่อรายงานภาษาไทยสั้นๆ'],
-                    'keyword' => ['type' => 'string', 'description' => 'บางส่วนของชื่อบริษัท (เว้นว่าง = ทุกบริษัท)'],
+                    'keyword' => ['type' => 'string', 'description' => 'บางส่วนของชื่อบริษัท (เว้นว่าง = ทุกบริษัท) ห้ามใส่ชื่อคน'],
+                    'contact_sale' => ['type' => 'string', 'description' => 'ชื่อผู้ประสานงานการตลาดที่ดูแลบริษัท (เว้นว่าง = ทุกคน)'],
                 ],
             ]),
             $fn('list_agencies', 'รายชื่อเอเจนซี่ พร้อมสัญชาติและจำนวนแรงงาน', $empty),
@@ -743,7 +752,7 @@ class LabourAssistant
 - "ใครแก้ข้อมูลคนนี้ / เปลี่ยนเมื่อไร / ประวัติการแก้ไข" → get_change_history
 - "ข้อมูลครบไหม / มีอะไรผิดปกติ / ตรวจสุขภาพข้อมูล / ต้องแก้อะไรบ้าง" → check_data_quality (ใส่ filters เช่น company)
 - "ขอ Excel / ส่งออก / รายงาน / ดาวน์โหลด" (รายชื่อแรงงาน) → create_excel_report หลังจากรู้เงื่อนไขชัดแล้ว
-- "รายชื่อบริษัท / นายจ้างทั้งหมด / มีกี่บริษัท" → list_companies แล้วตอบจำนวนจากช่อง total เสมอ (ไม่ใช่จำนวนที่แสดง) ถ้าผู้ใช้ขอ "ทั้งหมด" ให้ใส่ limit สูงสุด ; "ขอรายชื่อบริษัทเป็น Excel" → create_company_report (ไม่ใช่ create_excel_report)
+- "รายชื่อบริษัท / นายจ้างทั้งหมด / มีกี่บริษัท" → list_companies แล้วตอบจำนวนจากช่อง total เสมอ (ไม่ใช่จำนวนที่แสดง) ถ้าผู้ใช้ขอ "ทั้งหมด" ให้ใส่ limit สูงสุด ; "บริษัทที่ผู้ประสานงาน/เซลล์ชื่อ X ดูแล" → list_companies ใส่ contact_sale=X (ไม่ใช่ keyword) ; "ขอรายชื่อบริษัทเป็น Excel" → create_company_report (ไม่ใช่ create_excel_report)
 - "อ่าน / ดึงเนื้อหา / เทียบไฟล์พาสปอร์ต" → read_labour_document ; ถ้ามีไฟล์แนบมากับคำถาม ใช้เนื้อหานั้นได้เลย
 - "กราฟ / Analytic / วิเคราะห์ / ทำ Present ให้นายจ้าง" → create_chart (สร้างได้จริง ห้ามตอบว่าทำกราฟไม่ได้) ถ้าขอภาพรวมของบริษัทให้ทำชุดกราฟ: สถานะการทำงาน (group_by status_job), สัญชาติ, เพศ, สถานะเอกสาร (expiry_status) และวีซ่าที่จะหมด 6 เดือน (expiry_timeline) โดยใส่ filters.company ทุกกราฟ (กราฟเอกสารนับเฉพาะคนที่ทำงานอยู่)
 - "ทำ PowerPoint / Present / สไลด์ / ไฟล์นำเสนอ" → create_presentation (scope=company ถ้าระบุบริษัท, scope=system ถ้าขอภาพรวมทั้งระบบ) ใส่ include_names=true เฉพาะเมื่อผู้ใช้ขอรายชื่อ ถ้าต้องการใส่ insights ให้เรียก count_labours / get_expiry_timeline ก่อนเพื่อให้ข้อสังเกตอิงตัวเลขจริง
