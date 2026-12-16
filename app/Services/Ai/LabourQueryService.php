@@ -33,6 +33,25 @@ class LabourQueryService
         'created_at' => 'วันที่บันทึกในระบบ',
     ];
 
+    /** Short names the model may use for a date field (besides the full column names above). */
+    public const DATE_ALIASES = [
+        'visa' => 'labour_visa_date_end', 'visa_end' => 'labour_visa_date_end',
+        'work' => 'labour_workpremit_date_end', 'workpermit' => 'labour_workpremit_date_end', 'work_permit' => 'labour_workpremit_date_end', 'labour_workpermit_date_end' => 'labour_workpremit_date_end',
+        'passport' => 'labour_passport_date_end', 'passport_end' => 'labour_passport_date_end',
+        'ninety' => 'labour_day90_date_end', 'day90' => 'labour_day90_date_end',
+        'visa_in' => 'labour_visa_date_in', 'job_start' => 'labour_jobdate_start', 'birthday' => 'labour_birthday',
+        'resign' => 'labour_resing_date', 'escape' => 'labour_escape_date', 'created' => 'created_at',
+    ];
+
+    /** Filter keys build() understands; anything else is reported back as ignored. */
+    private const FILTER_KEYS = ['keyword', 'company', 'agency', 'contact_sale', 'nationality', 'status_job', 'status', 'sex',
+        'date_field', 'date_from', 'date_to', 'dates', 'expiring', 'expired', 'order_by', 'order_dir', 'limit', 'group_by'];
+
+    /** Human-readable conditions the last build() applied, and the ones it had to ignore. */
+    private array $conditions = [];
+
+    private array $warnings = [];
+
     public const GROUP_FIELDS = [
         'company' => 'company.company_name',
         'agency' => 'agency.agency_name',
@@ -104,6 +123,11 @@ class LabourQueryService
      */
     public function build(array $f): Builder
     {
+        $this->conditions = [];
+        $this->warnings = [];
+        foreach (array_diff(array_keys($f), self::FILTER_KEYS) as $unknown) {
+            $this->warnings[] = 'ไม่รู้จักเงื่อนไข "' . $unknown . '" จึงถูกข้าม (เงื่อนไขที่ใช้ได้: ' . implode(', ', self::FILTER_KEYS) . ')';
+        }
         $q = DB::table('labour')
             ->leftJoin('company', 'company.company_id', '=', 'labour.company_id')
             ->leftJoin('agency', 'agency.agency_id', '=', 'labour.labour_agency')
@@ -122,45 +146,50 @@ class LabourQueryService
                     ->orWhere('labour.labour_labour_number', 'LIKE', $like)
                     ->orWhere('labour.labour_tm_number', 'LIKE', $like);
             });
+            $this->conditions[] = 'คำค้น "' . $kw . '"';
         }
         if ($v = $this->str($f, 'company')) {
             $q->where(function ($w) use ($v) {
                 $w->where('company.company_tax', $v);
                 self::nameLike($w, 'company.company_name', $v);
             });
+            $this->conditions[] = 'บริษัท "' . $v . '"';
         }
         if ($v = $this->str($f, 'agency')) {
             $q->where('agency.agency_name', 'LIKE', '%' . $v . '%');
+            $this->conditions[] = 'เอเจนซี่ "' . $v . '"';
         }
         if ($v = $this->str($f, 'contact_sale')) {
             $q->where('company.company_contact_sale', 'LIKE', '%' . $v . '%');
+            $this->conditions[] = 'ผู้ประสานงานการตลาด "' . $v . '"';
         }
         if ($v = $this->str($f, 'nationality')) {
             $code = $this->nationalityCode($v);
             $q->where(fn ($w) => $w->where('labour.labour_nationality', $code)->orWhere('nationality.name_th', 'LIKE', '%' . $v . '%'));
+            $this->conditions[] = 'สัญชาติ "' . $v . '"';
         }
-        if (in_array($v = $this->str($f, 'status_job'), ['job', 'resign', 'escape'], true)) {
-            $q->where('labour.labour_status_job', $v);
-        }
-        if (in_array($v = $this->str($f, 'status'), ['enable', 'disable'], true)) {
-            $q->where('labour.labour_status', $v);
-        }
-        if (in_array($v = $this->str($f, 'sex'), ['male', 'female'], true)) {
-            $q->where('labour.labour_sex', $v === 'male' ? 'male' : 'female');
-            if ($v === 'male') {
-                $q->orWhere('labour.labour_sex', 'man'); // legacy value
+        $this->enumFilter($q, $f, 'status_job', 'labour.labour_status_job', ['job' => 'ทำงานอยู่', 'resign' => 'ลาออก', 'escape' => 'หลบหนี'], 'สถานะการทำงาน');
+        $this->enumFilter($q, $f, 'status', 'labour.labour_status', ['enable' => 'เปิดใช้งาน', 'disable' => 'ปิดใช้งาน'], 'สถานะในระบบ');
+        if (($v = $this->str($f, 'sex')) !== null) {
+            if (in_array($v, ['male', 'female'], true)) {
+                $q->where(fn ($w) => $v === 'male' ? $w->where('labour.labour_sex', 'male')->orWhere('labour.labour_sex', 'man') : $w->where('labour.labour_sex', 'female'));
+                $this->conditions[] = 'เพศ' . ($v === 'male' ? 'ชาย' : 'หญิง');
+            } else {
+                $this->warnings[] = 'sex "' . $v . '" ไม่ถูกต้อง (male/female) จึงถูกข้าม';
             }
         }
 
-        // Generic date range
-        $field = $this->str($f, 'date_field');
-        if ($field && array_key_exists($field, self::DATE_FIELDS)) {
-            if ($from = $this->date($f, 'date_from')) {
+        // Date ranges: filters.dates = [{field, from, to}] (AND), plus the older single date_field + date_from/date_to
+        foreach ($this->dateRanges($f) as [$field, $from, $to]) {
+            if ($from !== null) {
                 $q->where('labour.' . $field, '>=', $from);
             }
-            if ($to = $this->date($f, 'date_to')) {
+            if ($to !== null) {
                 $q->where('labour.' . $field, '<=', $to);
             }
+            $label = self::DATE_FIELDS[$field];
+            $this->conditions[] = $from !== null && $from === $to ? $label . ' ตรงกับ ' . $from . ' พอดี'
+                : $label . ($from !== null ? ' ตั้งแต่ ' . $from : '') . ($to !== null ? ' ถึง ' . $to : '');
         }
 
         // Expiring soon / expired helpers
@@ -174,7 +203,11 @@ class LabourQueryService
             }
             if (! array_key_exists('status_job', $f)) {
                 $q->where('labour.labour_status_job', 'job');
+                $this->conditions[] = 'เฉพาะที่ทำงานอยู่';
             }
+            $this->conditions[] = ExpiryService::LABELS[$expiring['type']] . 'จะหมดภายใน ' . max(0, $days) . ' วัน (ถึง ' . Carbon::today()->addDays(max(0, $days))->toDateString() . ')' . (empty($expiring['include_expired']) ? '' : ' รวมที่หมดแล้ว');
+        } elseif (isset($f['expiring'])) {
+            $this->warnings[] = 'expiring ไม่ถูกต้อง (ต้องมี type: ' . implode('/', array_keys(ExpiryService::TYPES)) . ') จึงถูกข้าม';
         }
         $expired = $f['expired'] ?? null;
         if (is_array($expired) && isset(ExpiryService::TYPES[$expired['type'] ?? ''])) {
@@ -182,7 +215,11 @@ class LabourQueryService
             $q->whereNotNull($col)->where($col, '<', Carbon::today()->toDateString());
             if (! array_key_exists('status_job', $f)) {
                 $q->where('labour.labour_status_job', 'job');
+                $this->conditions[] = 'เฉพาะที่ทำงานอยู่';
             }
+            $this->conditions[] = ExpiryService::LABELS[$expired['type']] . 'หมดอายุแล้ว (ก่อน ' . Carbon::today()->toDateString() . ')';
+        } elseif (isset($f['expired'])) {
+            $this->warnings[] = 'expired ไม่ถูกต้อง (ต้องมี type: ' . implode('/', array_keys(ExpiryService::TYPES)) . ') จึงถูกข้าม';
         }
 
         // Ordering
@@ -203,6 +240,97 @@ class LabourQueryService
         return $q;
     }
 
+    /**
+     * What the last build() really filtered on, so the model (and the chat log) can check the result
+     * matches the question: conditions = applied, warnings = given but ignored (unknown field, bad date...).
+     */
+    public function lastConditions(): array
+    {
+        $out = ['conditions' => $this->conditions ?: ['ไม่มีเงื่อนไข (แรงงานทุกคน)']];
+        if ($this->warnings) {
+            $out['warnings'] = $this->warnings;
+        }
+
+        return $out;
+    }
+
+    /** Resolves a date field name the model gave (column name, alias, or column without the labour_ prefix). */
+    public static function dateField(?string $v): ?string
+    {
+        if ($v === null || $v === '') {
+            return null;
+        }
+        $v = strtolower(trim($v));
+        if (array_key_exists($v, self::DATE_FIELDS)) {
+            return $v;
+        }
+        if (isset(self::DATE_ALIASES[$v])) {
+            return self::DATE_ALIASES[$v];
+        }
+
+        return array_key_exists('labour_' . $v, self::DATE_FIELDS) ? 'labour_' . $v : null;
+    }
+
+    /** @return array<int, array{0: string, 1: ?string, 2: ?string}> [field, from, to] for every usable date condition. */
+    private function dateRanges(array $f): array
+    {
+        $items = [];
+        if (isset($f['date_field']) || isset($f['date_from']) || isset($f['date_to'])) {
+            $items[] = ['field' => $f['date_field'] ?? null, 'from' => $f['date_from'] ?? null, 'to' => $f['date_to'] ?? null];
+        }
+        if (isset($f['dates'])) {
+            if (is_array($f['dates'])) {
+                foreach ($f['dates'] as $d) {
+                    if (is_array($d)) {
+                        $items[] = $d;
+                    } else {
+                        $this->warnings[] = 'dates ต้องเป็นรายการของ {field, from, to} จึงถูกข้าม';
+                    }
+                }
+            } else {
+                $this->warnings[] = 'dates ต้องเป็นรายการของ {field, from, to} จึงถูกข้าม';
+            }
+        }
+        $out = [];
+        foreach ($items as $d) {
+            $given = $this->str($d, 'field');
+            $field = self::dateField($given);
+            if ($field === null) {
+                $this->warnings[] = 'เงื่อนไขวันที่' . ($given ? ' field "' . $given . '" ไม่รู้จัก' : ' ไม่ได้ระบุ field') . ' จึงถูกข้าม (ใช้ได้: ' . implode(', ', array_keys(self::DATE_ALIASES)) . ')';
+                continue;
+            }
+            $on = $this->date($d, 'on') ?? $this->date($d, 'date');
+            $from = $on ?? $this->date($d, 'from');
+            $to = $on ?? $this->date($d, 'to');
+            foreach (['on', 'date', 'from', 'to'] as $k) {
+                if ($this->str($d, $k) !== null && $this->date($d, $k) === null) {
+                    $this->warnings[] = 'วันที่ "' . $this->str($d, $k) . '" ของ ' . self::DATE_FIELDS[$field] . ' อ่านไม่ออก (ต้องเป็น YYYY-MM-DD) จึงถูกข้าม';
+                }
+            }
+            if ($from === null && $to === null) {
+                $this->warnings[] = self::DATE_FIELDS[$field] . ' ไม่มี from/to ที่ใช้ได้ จึงถูกข้าม';
+                continue;
+            }
+            $out[] = [$field, $from, $to];
+        }
+
+        return $out;
+    }
+
+    private function enumFilter(Builder $q, array $f, string $key, string $column, array $allowed, string $label): void
+    {
+        $v = $this->str($f, $key);
+        if ($v === null) {
+            return;
+        }
+        if (isset($allowed[$v])) {
+            $q->where($column, $v);
+            $this->conditions[] = $label . ' ' . $allowed[$v];
+        } else {
+            $this->warnings[] = $key . ' "' . $v . '" ไม่ถูกต้อง (' . implode('/', array_keys($allowed)) . ') จึงถูกข้าม';
+        }
+    }
+
     /** Compact rows for the model + total count. */
     public function search(array $f): array
     {
@@ -211,7 +339,7 @@ class LabourQueryService
         $limit = min(self::MAX_ROWS, max(1, (int) ($f['limit'] ?? 20)));
         $rows = $q->limit($limit)->get()->map(fn ($r) => $this->compact($r))->all();
 
-        return ['total' => $total, 'returned' => count($rows), 'rows' => $rows];
+        return ['total' => $total, 'returned' => count($rows)] + $this->lastConditions() + ['rows' => $rows];
     }
 
     public function count(array $f): array
@@ -225,10 +353,10 @@ class LabourQueryService
                 ->groupBy(DB::raw("COALESCE($col, '-')"))->orderByDesc('total')->limit(100)->get()
                 ->map(fn ($r) => ['group' => $this->groupLabel($group, $r->group), 'total' => (int) $r->total])->all();
 
-            return ['group_by' => $group, 'groups' => $rows, 'total' => array_sum(array_column($rows, 'total'))];
+            return ['group_by' => $group, 'groups' => $rows, 'total' => array_sum(array_column($rows, 'total'))] + $this->lastConditions();
         }
 
-        return ['total' => $q->count()];
+        return ['total' => $q->count()] + $this->lastConditions();
     }
 
     public function detail(string $query): array

@@ -40,7 +40,7 @@ class AiChatTest extends TestCase
         Schema::create('agency', function (Blueprint $t) { $t->increments('agency_id'); $t->string('agency_name'); $t->string('agency_nationality')->nullable(); });
         Schema::create('nationality', function (Blueprint $t) { $t->increments('id'); $t->string('code'); $t->string('name_th'); });
         Schema::create('settings', function (Blueprint $t) { $t->increments('set_id'); $t->string('set_name'); $t->integer('set_expire'); });
-        Schema::create('ai_chat_logs', function (Blueprint $t) { $t->bigIncrements('id'); $t->unsignedBigInteger('user_id')->nullable(); $t->string('conversation_id')->nullable(); $t->text('question'); $t->text('answer')->nullable(); $t->text('tools_used')->nullable(); $t->text('reports')->nullable(); $t->integer('prompt_tokens')->default(0); $t->integer('completion_tokens')->default(0); $t->integer('duration_ms')->default(0); $t->string('status')->default('ok'); $t->text('error')->nullable(); $t->integer('rating')->nullable(); $t->string('feedback')->nullable(); $t->string('ip')->nullable(); $t->timestamp('created_at')->nullable(); });
+        Schema::create('ai_chat_logs', function (Blueprint $t) { $t->bigIncrements('id'); $t->unsignedBigInteger('user_id')->nullable(); $t->string('conversation_id')->nullable(); $t->text('question'); $t->text('answer')->nullable(); $t->text('tools_used')->nullable(); $t->text('reports')->nullable(); $t->integer('prompt_tokens')->default(0); $t->integer('completion_tokens')->default(0); $t->integer('duration_ms')->default(0); $t->string('status')->default('ok'); $t->text('error')->nullable(); $t->integer('rating')->nullable(); $t->string('feedback')->nullable(); $t->string('ip')->nullable(); $t->text('tool_calls')->nullable(); $t->timestamp('created_at')->nullable(); });
         Schema::create('users', function (Blueprint $t) { $t->increments('id'); $t->string('name'); $t->string('email')->nullable(); $t->string('password')->nullable(); $t->string('type')->nullable(); $t->string('status')->nullable(); $t->timestamps(); });
         Schema::create('labour_documents', function (Blueprint $t) { $t->bigIncrements('id'); $t->unsignedBigInteger('labour_id'); $t->string('name'); $t->string('disk'); $t->string('path'); $t->string('original_name')->nullable(); $t->unsignedBigInteger('size')->nullable(); $t->string('mime')->nullable(); $t->string('legacy_column')->nullable(); $t->integer('sort_order')->default(0); $t->unsignedBigInteger('uploaded_by')->nullable(); $t->timestamps(); });
         \App\Models\labour\LabourDocument::forgetTableReady();
@@ -62,6 +62,51 @@ class AiChatTest extends TestCase
         }
         Storage::fake('local');
         Storage::fake('public');
+    }
+
+    public function test_date_conditions_combine_and_every_result_says_what_was_really_filtered()
+    {
+        \App\Models\AiChatLog::forgetHasToolCalls();
+        $svc = app(LabourQueryService::class);
+        $day = '2027-02-13';
+        LabourModel::where('labour_passport_number', 'A1')->update(['labour_visa_date_end' => $day, 'labour_workpremit_date_end' => $day]);
+        LabourModel::where('labour_passport_number', 'A2')->update(['labour_visa_date_end' => $day, 'labour_workpremit_date_end' => '2027-03-01']);
+
+        // visa AND work permit on the same exact day: two date conditions in one call
+        $both = $svc->count(['dates' => [['field' => 'visa', 'from' => $day, 'to' => $day], ['field' => 'work', 'from' => $day, 'to' => $day]]]);
+        $this->assertSame(1, $both['total']);
+        $this->assertSame(['วันหมดอายุวีซ่า ตรงกับ 2027-02-13 พอดี', 'วันหมดอายุใบอนุญาตทำงาน ตรงกับ 2027-02-13 พอดี'], $both['conditions']);
+        $this->assertArrayNotHasKey('warnings', $both);
+        $this->assertSame(2, $svc->count(['dates' => [['field' => 'labour_visa_date_end', 'from' => $day, 'to' => $day]]])['total']);
+        $this->assertSame(2, $svc->count(['date_field' => 'labour_visa_date_end', 'date_from' => $day, 'date_to' => $day])['total']);
+
+        // a filter the model got wrong is reported back instead of silently returning everybody
+        $bad = $svc->count(['date_from' => $day, 'date_to' => $day, 'status_job' => 'working', 'visa_date_end' => $day]);
+        $this->assertSame(4, $bad['total']);
+        $this->assertSame(['ไม่มีเงื่อนไข (แรงงานทุกคน)'], $bad['conditions']);
+        $this->assertCount(3, $bad['warnings']);
+        $this->assertStringContainsString('ไม่รู้จักเงื่อนไข "visa_date_end"', $bad['warnings'][0]);
+        $this->assertStringContainsString('status_job "working" ไม่ถูกต้อง', $bad['warnings'][1]);
+        $this->assertStringContainsString('ไม่ได้ระบุ field', $bad['warnings'][2]);
+        $this->assertStringContainsString('อ่านไม่ออก', $svc->search(['dates' => [['field' => 'visa', 'from' => '13/02/2570']]])['warnings'][0]);
+
+        $exp = $svc->count(['expiring' => ['type' => 'visa', 'within_days' => 30]]);
+        $this->assertSame('เฉพาะที่ทำงานอยู่', $exp['conditions'][0]);
+        $this->assertStringContainsString('จะหมดภายใน 30 วัน', $exp['conditions'][1]);
+
+        // the chat log keeps the arguments and the applied conditions of every tool call
+        Http::fake(['api.openai.com/*' => Http::sequence()
+            ->push($this->openAiReply(['role' => 'assistant', 'content' => null, 'tool_calls' => [
+                ['id' => 'c1', 'type' => 'function', 'function' => ['name' => 'count_labours', 'arguments' => json_encode(['filters' => ['dates' => [['field' => 'visa', 'from' => $day, 'to' => $day], ['field' => 'work', 'from' => $day, 'to' => $day]]]])]]]]))
+            ->push($this->openAiReply(['role' => 'assistant', 'content' => '**1 คน** เงื่อนไข: วีซ่าและใบอนุญาตหมด 13/02/2027 พอดี'])),
+        ]);
+        $res = $this->actingAs($this->user())->postJson(route('ai.message'), ['message' => 'วีซ่าและใบอนุญาตทำงานหมด 13/02/2027 เท่านั้น มีกี่คน']);
+        $res->assertOk()->assertJsonPath('tools_used', ['count_labours']);
+        $log = \App\Models\AiChatLog::latest('id')->first();
+        $this->assertSame('count_labours', $log->tool_calls[0]['tool']);
+        $this->assertSame('visa', $log->tool_calls[0]['args']['filters']['dates'][0]['field']);
+        $this->assertSame(1, $log->tool_calls[0]['result']['total']);
+        $this->assertCount(2, $log->tool_calls[0]['result']['conditions']);
     }
 
     public function test_insight_tools_history_timeline_and_data_quality()

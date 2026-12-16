@@ -10,6 +10,9 @@
     .ai-q { white-space: pre-wrap; word-break: break-word; }
     .ai-q.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
     .ai-tools .badge-soft { font-size: .68rem; margin-right: 2px; }
+    .ai-calls summary { cursor: pointer; }
+    .ai-call { border-left: 3px solid var(--bs-border-color, #dee2e6); padding: 4px 8px; margin: 6px 0; font-size: .82rem; }
+    .ai-call code { white-space: pre-wrap; word-break: break-all; font-size: .75rem; }
     .ai-bubble { border-radius: 14px; padding: 12px 14px; margin-bottom: 10px; max-width: 100%; }
     .ai-bubble.user { background: var(--brand-50); }
     .ai-bubble.assistant { background: var(--surface-2); }
@@ -147,7 +150,7 @@
                                             <button type="button" class="btn btn-soft btn-sm" data-ai-view
                                                 data-user="{{ optional($log->user)->name ?? '-' }}" data-time="{{ fmt_datetime($log->created_at) }}"
                                                 data-question="{{ $log->question }}" data-answer="{{ $log->answer }}" data-error="{{ $log->error }}"
-                                                data-tools="{{ implode(', ', $log->tools_used ?? []) }}" data-tokens="{{ $log->prompt_tokens }} + {{ $log->completion_tokens }}" data-rating="{{ $log->rating === 1 ? '👍' : ($log->rating === -1 ? '👎' : '') }}" data-feedback="{{ $log->feedback }}">
+                                                data-tools="{{ implode(', ', $log->tools_used ?? []) }}" data-calls="{{ json_encode($log->tool_calls ?? [], JSON_UNESCAPED_UNICODE) }}" data-tokens="{{ $log->prompt_tokens }} + {{ $log->completion_tokens }}" data-rating="{{ $log->rating === 1 ? '👍' : ($log->rating === -1 ? '👎' : '') }}" data-feedback="{{ $log->feedback }}">
                                                 <i class="mdi mdi-eye"></i> ดู
                                             </button>
                                         </td>
@@ -226,6 +229,21 @@
                     html += '<div class="ai-bubble error"><div class="who"><i class="mdi mdi-alert"></i> ผิดพลาด</div><div class="ai-q">' + esc(d.error) + '</div></div>';
                 } else {
                     html += '<div class="ai-bubble assistant"><div class="who"><i class="mdi mdi-robot"></i> ผู้ช่วย AI</div><div class="md">' + md(d.answer) + '</div></div>';
+                }
+                var calls = [];
+                try { calls = JSON.parse(d.calls || '[]'); } catch (e) {}
+                if (calls.length) {
+                    html += '<details class="ai-calls mt-2"><summary class="text-2">เครื่องมือที่เรียกและเงื่อนไขที่ใช้ (' + calls.length + ')</summary>';
+                    calls.forEach(function (c) {
+                        var r = c.result || {};
+                        html += '<div class="ai-call"><div><b>' + esc(c.tool) + '</b> <code>' + esc(JSON.stringify(c.args || {})) + '</code></div>';
+                        if (r.conditions) html += '<div class="text-2">เงื่อนไขที่ใช้: ' + esc(r.conditions.join(' · ')) + '</div>';
+                        if (r.warnings) html += '<div class="text-danger">ถูกข้าม: ' + esc(r.warnings.join(' · ')) + '</div>';
+                        var nums = ['total', 'found', 'returned', 'matched', 'rows'].filter(function (k) { return r[k] !== undefined && r[k] !== null; }).map(function (k) { return k + '=' + r[k]; });
+                        if (nums.length || r.error) html += '<div class="text-2">' + esc(nums.join(' ')) + (r.error ? ' <span class="text-danger">' + esc(r.error) + '</span>' : '') + '</div>';
+                        html += '</div>';
+                    });
+                    html += '</details>';
                 }
                 body.innerHTML = html;
                 body.querySelectorAll('a').forEach(function (a) { a.target = '_blank'; a.rel = 'noopener'; });

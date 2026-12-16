@@ -64,6 +64,7 @@ class LabourAssistant
         $messages[] = ['role' => 'user', 'content' => mb_substr($userMessage, 0, 4000)];
 
         $reports = [];
+        $calls = [];
         $usage = ['prompt_tokens' => 0, 'completion_tokens' => 0];
 
         for ($round = 0; $round <= self::MAX_TOOL_ROUNDS; $round++) {
@@ -78,6 +79,7 @@ class LabourAssistant
                     'reports' => $reports,
                     'usage' => $usage,
                     'tools_used' => $toolsUsed,
+                    'tool_calls' => $calls,
                     'suggestions' => $this->suggestions($toolsUsed),
                 ];
             }
@@ -94,6 +96,7 @@ class LabourAssistant
                     Log::warning('AI tool failed', ['tool' => $name, 'args' => $args, 'error' => $e->getMessage()]);
                     $result = ['error' => 'เครื่องมือทำงานไม่สำเร็จ: ' . $e->getMessage()];
                 }
+                $calls[] = ['tool' => $name, 'args' => $args, 'result' => self::resultSummary($result)];
                 $messages[] = [
                     'role' => 'tool',
                     'tool_call_id' => $call['id'],
@@ -107,7 +110,23 @@ class LabourAssistant
             'reports' => $reports,
             'usage' => $usage,
             'tools_used' => $toolsUsed,
+            'tool_calls' => $calls,
         ];
+    }
+
+    /** The parts of a tool result worth keeping in the chat log (counts, applied conditions, warnings, errors). */
+    public static function resultSummary($result): array
+    {
+        if (! is_array($result)) {
+            return [];
+        }
+        $keep = ['total', 'found', 'returned', 'shown', 'matched', 'created', 'rows', 'conditions', 'warnings', 'error', 'message', 'note'];
+        $out = array_intersect_key($result, array_flip($keep));
+        if (isset($out['rows']) && ! is_int($out['rows'])) {
+            $out['rows'] = is_countable($out['rows']) ? count($out['rows']) : null;
+        }
+
+        return $out;
     }
 
     /** Follow-up chips shown under the answer, chosen from what the assistant just did. */
@@ -491,8 +510,9 @@ class LabourAssistant
         $title = mb_substr(trim((string) ($args['title'] ?? 'รายงานแรงงาน')), 0, 80) ?: 'รายงานแรงงาน';
 
         $rows = $this->query->exportRows($filters);
+        $conditions = $this->query->lastConditions();
         if ($rows->isEmpty()) {
-            return ['created' => false, 'rows' => 0, 'message' => 'ไม่พบข้อมูลตามเงื่อนไข จึงไม่ได้สร้างไฟล์'];
+            return ['created' => false, 'rows' => 0, 'message' => 'ไม่พบข้อมูลตามเงื่อนไข จึงไม่ได้สร้างไฟล์'] + $conditions;
         }
 
         $export = new AiLabourExport($rows, $columns, $title);
@@ -510,7 +530,7 @@ class LabourAssistant
         ];
         $reports[] = $report;
 
-        return ['created' => true] + $report;
+        return ['created' => true] + $report + $conditions;
     }
 
     /** Delete generated files (Excel reports, retouched photos) older than a day. */
@@ -542,9 +562,22 @@ class LabourAssistant
                 'status_job' => ['type' => 'string', 'enum' => ['job', 'resign', 'escape'], 'description' => 'job=ทำงาน resign=ลาออก escape=หลบหนี'],
                 'status' => ['type' => 'string', 'enum' => ['enable', 'disable'], 'description' => 'สถานะในระบบ'],
                 'sex' => ['type' => 'string', 'enum' => ['male', 'female']],
-                'date_field' => ['type' => 'string', 'enum' => array_keys(LabourQueryService::DATE_FIELDS), 'description' => 'ฟิลด์วันที่สำหรับ date_from/date_to'],
-                'date_from' => ['type' => 'string', 'description' => 'YYYY-MM-DD'],
-                'date_to' => ['type' => 'string', 'description' => 'YYYY-MM-DD'],
+                'dates' => [
+                    'type' => 'array',
+                    'description' => 'เงื่อนไขวันที่ (ใส่ได้หลายรายการ ทุกรายการต้องเป็นจริงพร้อมกัน = AND) เช่น วีซ่าและใบอนุญาตทำงานหมดวันเดียวกัน → 2 รายการ; วันเดียว/ตรงวัน/เท่านั้น → from และ to เป็นวันเดียวกัน',
+                    'items' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'field' => ['type' => 'string', 'description' => 'visa=วันหมดอายุวีซ่า work=วันหมดอายุใบอนุญาตทำงาน passport=วันหมดอายุหนังสือเดินทาง ninety=ครบกำหนด 90 วัน visa_in=วันเดินทางเข้า job_start=วันเริ่มงาน birthday=วันเกิด resign=วันลาออก escape=วันหลบหนี created=วันบันทึก'],
+                            'from' => ['type' => 'string', 'description' => 'YYYY-MM-DD (ค.ศ.)'],
+                            'to' => ['type' => 'string', 'description' => 'YYYY-MM-DD (ค.ศ.)'],
+                        ],
+                        'required' => ['field'],
+                    ],
+                ],
+                'date_field' => ['type' => 'string', 'enum' => array_keys(LabourQueryService::DATE_FIELDS), 'description' => 'แบบเก่า: ฟิลด์วันที่สำหรับ date_from/date_to (ใช้ dates แทนได้)'],
+                'date_from' => ['type' => 'string', 'description' => 'YYYY-MM-DD (ต้องใส่ date_field ด้วย)'],
+                'date_to' => ['type' => 'string', 'description' => 'YYYY-MM-DD (ต้องใส่ date_field ด้วย)'],
                 'expiring' => [
                     'type' => 'object',
                     'description' => 'เอกสารที่จะหมดอายุภายใน N วันนับจากวันนี้ (ค่าเริ่มต้น: ตามการตั้งค่าแจ้งเตือนของระบบ) นับเฉพาะแรงงานที่ทำงานอยู่',
@@ -775,7 +808,8 @@ class LabourAssistant
 1. ทุกคำถามที่เกี่ยวกับข้อมูลต้องเรียกเครื่องมือก่อนเสมอ แม้เป็นคำถามต่อเนื่อง ถ้าเครื่องมือคืนค่าว่างให้บอกตรงๆ
 2. เลือกเครื่องมือให้ตรง: นับใช้ count_labours ไม่ใช่ search_labours; รายชื่อเกิน 40 คนให้เสนอ Excel แทนการแสดงทั้งหมด
 3. เมื่อผู้ใช้ขอไฟล์/รายงาน/Excel ให้เรียก create_excel_report แล้วตอบพร้อมลิงก์รูปแบบ [ดาวน์โหลด Excel](download_url) และสรุปเงื่อนไข/จำนวนแถว เลือกคอลัมน์ให้ตรงกับคำถาม
-4. ช่วงวันที่เฉพาะเจาะจงใช้ date_field + date_from/date_to (รูปแบบ YYYY-MM-DD แปลงปี พ.ศ. เป็น ค.ศ. โดยลบ 543)
+4. วันที่เฉพาะเจาะจงใช้ filters.dates = [{field, from, to}] (รูปแบบ YYYY-MM-DD แปลงปี พ.ศ. เป็น ค.ศ. โดยลบ 543 และ dd/mm/yyyy ของผู้ใช้คือ วัน/เดือน/ปี) "วันที่ X เท่านั้น / ตรงวัน / วันเดียว" → from และ to เป็นวันเดียวกัน ; ถามหลายเอกสารพร้อมกัน เช่น "วีซ่าและใบอนุญาตทำงานหมดวันที่ X" → ใส่ 2 รายการ (visa และ work) ในครั้งเดียว ห้ามเลือกแค่เอกสารเดียว และห้ามใช้ expiring แทนวันที่ที่ผู้ใช้ระบุ
+4.1 ตรวจผลก่อนตอบทุกครั้ง: ผลของ count_labours / search_labours / create_excel_report มีช่อง conditions (เงื่อนไขที่ระบบใช้จริง) และ warnings (เงื่อนไขที่ถูกข้าม) ให้เทียบ conditions กับคำถามทีละข้อ ถ้ามี warnings หรือเงื่อนไขของผู้ใช้ข้อใดไม่อยู่ใน conditions ให้แก้พารามิเตอร์แล้วเรียกใหม่ ห้ามตอบตัวเลขหรือส่งไฟล์จากผลที่เงื่อนไขไม่ครบ และในคำตอบให้บอกเงื่อนไขที่ใช้ 1 บรรทัด (เช่น "เงื่อนไข: วีซ่าหมด 13/02/2027 พอดี และ ใบอนุญาตทำงานหมด 13/02/2027 พอดี")
 5. ถ้าคำถามกำกวม (ไม่รู้ว่าเอกสารประเภทไหน / บริษัทไหนในหลายผลลัพธ์ / "ปิดสถานะ" หมายถึงอะไร) ให้ถามกลับสั้นๆ 1 คำถาม พร้อมตัวเลือก
 6. ไม่เปิดเผยข้อมูลที่ไม่ได้มาจากเครื่องมือ การแก้ไขข้อมูลทำได้เฉพาะตามข้อ 10 และไม่มีการลบรายการ
 7. แสดงสถานะเป็นคำไทย (ทำงาน/ลาออก/หลบหนี, เปิดใช้งาน/ปิดใช้งาน) และวันที่แบบ วัน/เดือน/ปี ค.ศ.

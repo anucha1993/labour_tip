@@ -158,7 +158,7 @@ class AiChatController extends Controller
     private function record(Request $request, array $data, float $started, ?array $result, ?string $error = null): ?AiChatLog
     {
         try {
-            return AiChatLog::create([
+            return AiChatLog::create((AiChatLog::hasToolCalls() ? ['tool_calls' => $result['tool_calls'] ?? []] : []) + [
                 'user_id' => $request->user()->id,
                 'conversation_id' => $data['conversation'] ?? null,
                 'question' => $data['message'],
